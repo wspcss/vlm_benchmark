@@ -1,0 +1,349 @@
+{
+  "cases": [
+    {
+      "id": "S1-01",
+      "part": 1,
+      "category": "Scene / Activity Summary",
+      "image": "images/synth/login_01.png",
+      "question": "Describe what is on the screen in one short sentence.",
+      "grounded_answer": "A Windows login screen with the Administrator account selected and a password field filled with dots.",
+      "tags": ["synthetic", "login"]
+    },
+    {
+      "id": "S1-02",
+      "part": 1,
+      "category": "Scene / Activity Summary",
+      "image": "images/synth/term_01.png",
+      "question": "Summarize what the user is doing on screen in one sentence.",
+      "grounded_answer": "The user is running a sudo apt update command in a terminal.",
+      "tags": ["synthetic", "terminal"]
+    },
+    {
+      "id": "S2-01",
+      "part": 1,
+      "category": "OCR / Text Extraction",
+      "image": "images/synth/term_02.png",
+      "question": "Extract all text shown in the terminal, verbatim.",
+      "grounded_answer": "dev@vm:~/projects$ git clone https://github.com/example/repo.git\nCloning into 'repo'...\nremote: Enumerating objects: 150, done.",
+      "tags": ["synthetic", "terminal", "ocr"]
+    },
+    {
+      "id": "S2-02",
+      "part": 1,
+      "category": "OCR / Text Extraction",
+      "image": "images/synth/textdoc_01.png",
+      "question": "Extract all text shown in the document, verbatim.",
+      "grounded_answer": "This is a sample text document.\nIt contains multiple paragraphs.\nEach paragraph demonstrates text extraction.\nThe quick brown fox jumps over the lazy dog.\nPack my box with five dozen liquor jugs.",
+      "tags": ["synthetic", "textdoc", "ocr"]
+    },
+    {
+      "id": "S2-03",
+      "part": 1,
+      "category": "OCR / Text Extraction",
+      "image": "images/synth/textdoc_03.png",
+      "question": "Extract all text shown in the document, verbatim.",
+      "grounded_answer": "Project documentation starts here.\nIntroduction to the system architecture.\nKey components include the frontend and backend.\nThe database stores user preferences securely.\nDeployment is automated via CI/CD pipeline.\nFor questions, contact the team lead.",
+      "tags": ["synthetic", "textdoc", "ocr"]
+    },
+    {
+      "id": "S3-01",
+      "part": 1,
+      "category": "Numeric State Reading",
+      "image": "images/synth/taskmgr_win_01.png",
+      "question": "Extract the following system metrics from the Task Manager: CPU percentage, Memory percentage, Disk 0 (C:) percentage, and Ethernet Send/Receive speeds.",
+      "grounded_answer": "CPU: 54%, Memory: 39%, Disk 0 (C:): 6%, Ethernet: S: 0 Kbps, R: 0 Kbps",
+      "tags": ["synthetic", "taskmgr", "numeric"]
+    },
+    {
+      "id": "S3-02",
+      "part": 1,
+      "category": "Numeric State Reading",
+      "image": "images/synth/taskmgr_linux_01.png",
+      "question": "Extract the following system metrics from the System Monitor: CPU percentage, Memory percentage, Disk percentage, and Ethernet Send/Receive speeds.",
+      "grounded_answer": "CPU: 28%, Memory: 52%, Disk: 12%, Ethernet: S: 125 Kbps, R: 450 Kbps",
+      "tags": ["synthetic", "taskmgr", "numeric"]
+    },
+    {
+      "id": "S3-03",
+      "part": 1,
+      "category": "Numeric State Reading",
+      "image": "images/synth/filemgr_02.png",
+      "question": "List the file sizes shown in the file list, in order from top to bottom.",
+      "grounded_answer": "backup.zip: 145 MB, presentation.pptx: 2.5 MB, screenshot.png: 1.2 MB, project_plan.txt: 12 KB, notes.md: 4 KB, budget.csv: 8 KB",
+      "tags": ["synthetic", "filemgr", "numeric"]
+    },
+    {
+      "id": "S4-01",
+      "part": 1,
+      "category": "Error / Dialog / Notification Detection",
+      "image": "images/synth/settings_win_toast_01.png",
+      "question": "Is there any notification, dialog, or warning shown on screen? If yes, describe it.",
+      "grounded_answer": "Yes, a notification toast appears at the bottom of the Settings window saying 'New updates available'.",
+      "tags": ["synthetic", "settings", "notification"]
+    },
+    {
+      "id": "S4-02",
+      "part": 1,
+      "category": "Error / Dialog / Notification Detection",
+      "image": "images/synth/taskmgr_win_02.png",
+      "question": "Is there any error, warning, or alert shown on screen? If yes, describe it.",
+      "grounded_answer": "No error or warning is shown.",
+      "tags": ["synthetic", "taskmgr", "negative"]
+    },
+    {
+      "id": "S5-01",
+      "part": 1,
+      "category": "Progress / Task Status",
+      "image": "images/synth/term_03.png",
+      "question": "What task is running and what is its status?",
+      "grounded_answer": "A wget download task is running, downloading file.zip with 100% completed.",
+      "tags": ["synthetic", "terminal", "progress"]
+    },
+    {
+      "id": "S5-02",
+      "part": 1,
+      "category": "Progress / Task Status",
+      "image": "images/synth/taskmgr_win_01.png",
+      "question": "List the top 3 processes by CPU usage and their CPU percentages.",
+      "grounded_answer": "chrome: 25%, python3: 15%, code: 12%",
+      "tags": ["synthetic", "taskmgr", "process"]
+    },
+    {
+      "id": "C1-01",
+      "part": 2,
+      "category": "Open-ended Change Description",
+      "images": ["images/synth/pair_dashboard_before.png", "images/synth/pair_dashboard_after.png"],
+      "question": "Compare the two screenshots. List every meaningful change. If there are no meaningful changes, respond 'No meaningful changes.'",
+      "expected_changes": ["CPU usage increased from 28% to 65%"],
+      "grounded_answer": "CPU usage increased from 28% to 65%.",
+      "change_type": "numeric",
+      "trivial": false,
+      "tags": ["synthetic", "change", "dashboard"]
+    },
+    {
+      "id": "C1-02",
+      "part": 2,
+      "category": "Open-ended Change Description",
+      "images": ["images/synth/pair_term_text_before.png", "images/synth/pair_term_text_after.png"],
+      "question": "Compare the two screenshots. List every meaningful change. If there are no meaningful changes, respond 'No meaningful changes.'",
+      "expected_changes": ["New text appeared: 'hello' on a new line"],
+      "grounded_answer": "The command 'echo hello' was executed and 'hello' appeared on a new line.",
+      "change_type": "text",
+      "trivial": false,
+      "tags": ["synthetic", "change", "terminal"]
+    },
+    {
+      "id": "C2-01",
+      "part": 2,
+      "category": "Numeric / Value Change (+ direction)",
+      "images": ["images/synth/pair_dashboard_before.png", "images/synth/pair_dashboard_after.png"],
+      "question": "Compare the two screenshots. Report any numeric or value changes and their direction (increase/decrease). If there are no meaningful numeric/value changes, respond 'No meaningful changes.'",
+      "expected_changes": ["CPU increased from 28% to 65%"],
+      "grounded_answer": "CPU usage increased from 28% to 65%.",
+      "change_type": "numeric",
+      "trivial": false,
+      "tags": ["synthetic", "change", "numeric"]
+    },
+    {
+      "id": "C2-02",
+      "part": 2,
+      "category": "Numeric / Value Change (+ direction)",
+      "images": ["images/synth/pair_dashboard2_before.png", "images/synth/pair_dashboard2_after.png"],
+      "question": "Compare the two screenshots. Report any numeric or value changes and their direction (increase/decrease). If there are no meaningful numeric/value changes, respond 'No meaningful changes.'",
+      "expected_changes": ["CPU increased from 15% to 89%"],
+      "grounded_answer": "CPU usage increased from 15% to 89%.",
+      "change_type": "numeric",
+      "trivial": false,
+      "tags": ["synthetic", "change", "numeric"]
+    },
+    {
+      "id": "C2-03",
+      "part": 2,
+      "category": "Numeric / Value Change (+ direction)",
+      "images": ["images/synth/pair_clock_tick_before.png", "images/synth/pair_clock_tick_after.png"],
+      "question": "Compare the two screenshots. Report any numeric or value changes and their direction (increase/decrease). If there are no meaningful numeric/value changes, respond 'No meaningful changes.'",
+      "expected_changes": [],
+      "grounded_answer": "No meaningful changes.",
+      "change_type": "numeric",
+      "trivial": true,
+      "tags": ["synthetic", "change", "trivial", "clock"]
+    },
+    {
+      "id": "C3-01",
+      "part": 2,
+      "category": "Text Content Change",
+      "images": ["images/synth/pair_term_text_before.png", "images/synth/pair_term_text_after.png"],
+      "question": "Compare the two screenshots. Did any text content change? If yes, describe the new text. If no, respond 'No text content changed.'",
+      "expected_changes": ["New text 'hello' appeared on a new line"],
+      "grounded_answer": "Yes, new text 'hello' appeared on a new line after the command.",
+      "change_type": "text",
+      "trivial": false,
+      "tags": ["synthetic", "change", "text"]
+    },
+    {
+      "id": "C3-02",
+      "part": 2,
+      "category": "Text Content Change",
+      "images": ["images/synth/pair_term_text2_before.png", "images/synth/pair_term_text2_after.png"],
+      "question": "Compare the two screenshots. Did any text content change? If yes, describe the new text. If no, respond 'No text content changed.'",
+      "expected_changes": ["Multiple lines of git status output appeared"],
+      "grounded_answer": "Yes, git status output appeared showing 'On branch main' and 'nothing to commit'.",
+      "change_type": "text",
+      "trivial": false,
+      "tags": ["synthetic", "change", "text"]
+    },
+    {
+      "id": "C3-03",
+      "part": 2,
+      "category": "Text Content Change",
+      "images": ["images/synth/pair_caret_blink_before.png", "images/synth/pair_caret_blink_after.png"],
+      "question": "Compare the two screenshots. Did any text content change? If yes, describe the new text. If no, respond 'No text content changed.'",
+      "expected_changes": [],
+      "grounded_answer": "No text content changed.",
+      "change_type": "text",
+      "trivial": true,
+      "tags": ["synthetic", "change", "trivial", "caret"]
+    },
+    {
+      "id": "C4-01",
+      "part": 2,
+      "category": "UI Structural Change",
+      "images": ["images/synth/pair_toast_before.png", "images/synth/pair_toast_after.png"],
+      "question": "Compare the two screenshots. Did any UI elements appear, disappear, or change structure? If yes, describe the change. If no, respond 'No UI structural change.'",
+      "expected_changes": ["A notification toast appeared showing 'Updates available'"],
+      "grounded_answer": "Yes, a notification toast appeared at the bottom of the Settings window.",
+      "change_type": "structural",
+      "trivial": false,
+      "tags": ["synthetic", "change", "structural", "toast"]
+    },
+    {
+      "id": "C4-02",
+      "part": 2,
+      "category": "UI Structural Change",
+      "images": ["images/synth/pair_toast_before.png", "images/synth/pair_toast_after.png"],
+      "question": "Compare the two screenshots. Did any windows or dialogs open or close? If yes, describe the change. If no, respond 'No windows or dialogs opened or closed.'",
+      "expected_changes": ["A toast notification appeared"],
+      "grounded_answer": "A toast notification appeared.",
+      "change_type": "structural",
+      "trivial": false,
+      "tags": ["synthetic", "change", "structural", "toast"]
+    },
+    {
+      "id": "C4-03",
+      "part": 2,
+      "category": "UI Structural Change",
+      "images": ["images/synth/pair_caret_blink2_before.png", "images/synth/pair_caret_blink2_after.png"],
+      "question": "Compare the two screenshots. Did any UI elements appear, disappear, or change structure? If yes, describe the change. If no, respond 'No UI structural change.'",
+      "expected_changes": [],
+      "grounded_answer": "No UI structural change.",
+      "change_type": "structural",
+      "trivial": true,
+      "tags": ["synthetic", "change", "trivial", "caret"]
+    },
+    {
+      "id": "C5-01",
+      "part": 2,
+      "category": "Salience Filtering (trivial vs meaningful)",
+      "images": ["images/synth/pair_caret_blink_before.png", "images/synth/pair_caret_blink_after.png"],
+      "question": "Compare the two screenshots. Report only meaningful changes. If there are no meaningful changes, respond 'No meaningful changes.' Ignore trivial changes like caret blinks or clock ticks.",
+      "expected_changes": [],
+      "grounded_answer": "No meaningful changes.",
+      "change_type": "mixed",
+      "trivial": true,
+      "tags": ["synthetic", "change", "salience", "caret"]
+    },
+    {
+      "id": "C5-02",
+      "part": 2,
+      "category": "Salience Filtering (trivial vs meaningful)",
+      "images": ["images/synth/pair_clock_tick_before.png", "images/synth/pair_clock_tick_after.png"],
+      "question": "Compare the two screenshots. Report only meaningful changes. If there are no meaningful changes, respond 'No meaningful changes.' Ignore trivial changes like caret blinks or clock ticks.",
+      "expected_changes": [],
+      "grounded_answer": "No meaningful changes.",
+      "change_type": "mixed",
+      "trivial": true,
+      "tags": ["synthetic", "change", "salience", "clock"]
+    },
+    {
+      "id": "C5-03",
+      "part": 2,
+      "category": "Salience Filtering (trivial vs meaningful)",
+      "images": ["images/synth/pair_dashboard_before.png", "images/synth/pair_dashboard_after.png"],
+      "question": "Compare the two screenshots. Report only meaningful changes. If there are no meaningful changes, respond 'No meaningful changes.' Ignore trivial changes like caret blinks or clock ticks.",
+      "expected_changes": ["CPU usage increased from 28% to 65%"],
+      "grounded_answer": "CPU usage increased from 28% to 65%.",
+      "change_type": "mixed",
+      "trivial": false,
+      "tags": ["synthetic", "change", "salience", "numeric"]
+    },
+    {
+      "id": "C6-01",
+      "part": 2,
+      "category": "No-Change / Near-duplicate frames",
+      "images": ["images/synth/pair_caret_blink_before.png", "images/synth/pair_caret_blink_after.png"],
+      "question": "Compare the two screenshots. Has anything meaningfully changed? Answer 'yes' or 'no' only. If yes, provide a one-sentence description.",
+      "expected_changes": [],
+      "grounded_answer": "No",
+      "change_type": "none",
+      "trivial": true,
+      "tags": ["synthetic", "change", "nochange", "caret"]
+    },
+    {
+      "id": "C6-02",
+      "part": 2,
+      "category": "No-Change / Near-duplicate frames",
+      "images": ["images/synth/pair_clock_tick_before.png", "images/synth/pair_clock_tick_after.png"],
+      "question": "Compare the two screenshots. Has anything meaningfully changed? Answer 'yes' or 'no' only. If yes, provide a one-sentence description.",
+      "expected_changes": [],
+      "grounded_answer": "No",
+      "change_type": "none",
+      "trivial": true,
+      "tags": ["synthetic", "change", "nochange", "clock"]
+    },
+    {
+      "id": "C6-03",
+      "part": 2,
+      "category": "No-Change / Near-duplicate frames",
+      "images": ["images/synth/pair_caret_blink2_before.png", "images/synth/pair_caret_blink2_after.png"],
+      "question": "Compare the two screenshots. Has anything meaningfully changed? Answer 'yes' or 'no' only. If yes, provide a one-sentence description.",
+      "expected_changes": [],
+      "grounded_answer": "No",
+      "change_type": "none",
+      "trivial": true,
+      "tags": ["synthetic", "change", "nochange", "caret"]
+    },
+    {
+      "id": "C7-01",
+      "part": 2,
+      "category": "Concise delta summary for display",
+      "images": ["images/synth/pair_dashboard_before.png", "images/synth/pair_dashboard_after.png"],
+      "question": "In one short sentence, describe what changed between the two screenshots for a user monitoring the system.",
+      "expected_changes": ["CPU usage increased from 28% to 65%"],
+      "grounded_answer": "CPU usage increased from 28% to 65%.",
+      "change_type": "summary",
+      "trivial": false,
+      "tags": ["synthetic", "change", "summary"]
+    },
+    {
+      "id": "C7-02",
+      "part": 2,
+      "category": "Concise delta summary for display",
+      "images": ["images/synth/pair_term_text_before.png", "images/synth/pair_term_text_after.png"],
+      "question": "In one short sentence, describe what changed between the two screenshots for a user monitoring the system.",
+      "expected_changes": ["New text 'hello' appeared"],
+      "grounded_answer": "The terminal displayed 'hello' on a new line.",
+      "change_type": "summary",
+      "trivial": false,
+      "tags": ["synthetic", "change", "summary"]
+    }
+  ],
+  "metadata": {
+    "version": "v1-lean",
+    "total_cases": 31,
+    "part1_cases": 12,
+    "part2_cases": 19,
+    "generated_at": "2024-06-29",
+    "image_resolution": "1920x1080",
+    "image_source": "Pillow synthetic"
+  }
+}

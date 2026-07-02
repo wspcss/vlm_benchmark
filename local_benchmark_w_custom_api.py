@@ -42,7 +42,7 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 JUDGE_MODEL = "deepseek/deepseek-v4-flash"
 
 # --- Test suite / generation ------------------------------------------------
-TEST_CASES_FILE = "test_case.json"
+TEST_CASES_FILE = "full_test.json"
 MAX_TOKENS = 512
 
 # Hard cap on an image's longest edge before sending it to the server. Driven
@@ -133,34 +133,30 @@ def call_openrouter(model, messages, max_tokens):
     return _post_json(OPENROUTER_API_URL, payload, headers, timeout=120)
 
 
-def call_vlm_api(base_url, api_key, model, image_path, question,
+def call_vlm_api(base_url, api_key, model, image_paths, question,
                  max_tokens, max_image_side):
-    """Run a single vision inference against the custom OpenAI-compatible API.
+    """Run a vision inference against the custom OpenAI-compatible API.
 
-    Returns a dict mirroring run_local_inference's shape (prompt_tokens,
-    generation_tokens, generation_tps, time_seconds) so the rest of the
-    benchmark pipeline is unchanged. ``peak_memory_gb`` is N/A for a remote
-    server (we cannot observe its memory) and is set to None.
+    Supports single or multiple images (for change detection). Returns a dict
+    with response_text, tokens, tps, time_seconds. ``peak_memory_gb`` is N/A
+    for a remote server.
     """
-    data_uri = image_to_data_uri(image_path, max_image_side)
+    # Ensure image_paths is a list
+    if isinstance(image_paths, str):
+        image_paths = [image_paths]
+
+    # Build content array with images + text
+    content = []
+    for img_path in image_paths:
+        data_uri = image_to_data_uri(img_path, max_image_side)
+        content.append({"type": "image_url", "image_url": {"url": data_uri}})
+    content.append({"type": "text", "text": question})
 
     payload = {
         "model": model,
-        "messages": [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image_url", "image_url": {"url": data_uri}},
-                    {"type": "text", "text": question},
-                ],
-            }
-        ],
+        "messages": [{"role": "user", "content": content}],
         "max_tokens": max_tokens,
         "temperature": 0.0,
-        # Suppress chain-of-thought at the source, mirroring the in-process
-        # enable_thinking=False passed by local_benchmark.py. mlx_lm's OpenAI
-        # server forwards chat_template_kwargs into apply_chat_template; other
-        # servers that don't recognize it will simply ignore the extra field.
         "chat_template_kwargs": {"enable_thinking": False},
     }
     headers = {"Content-Type": "application/json"}
@@ -185,7 +181,7 @@ def call_vlm_api(base_url, api_key, model, image_path, question,
         "prompt_tokens": prompt_tokens,
         "generation_tokens": generation_tokens,
         "generation_tps": tps,
-        "peak_memory_gb": None,  # not observable for a remote server
+        "peak_memory_gb": None,
         "time_seconds": elapsed,
     }
 
@@ -194,16 +190,177 @@ def call_vlm_api(base_url, api_key, model, image_path, question,
 # Judge + response cleanup (identical to local_benchmark.py)
 # ---------------------------------------------------------------------------
 
-def judge_response(question, grounded_answer, model_response):
-    """Use an LLM judge to score the model's response on a scale of 0-10."""
+def get_general_rubric():
+    """Return the general scoring rubric for all categories."""
+    return """
+SCORING RUBRIC (0-10 scale):
+10: Perfect — complete, accurate, no errors
+9: Excellent — minor formatting/stylistic issues only
+8: Very Good — correct core content, minor omissions
+7: Good — mostly correct, clear minor errors/omissions
+6: Fair — correct main points, significant omissions/errors
+5: Mixed — equal parts correct/incorrect
+4: Poor — some correct content but mostly wrong
+3: Very Poor — minimal correct content
+2: Bad — barely relevant
+1: Terrible — wrong but on-topic
+0: Completely wrong/off-topic/hallucinated
+"""
+
+
+def get_category_rubric(category):
+    """Return category-specific scoring guidance."""
+    category_rubrics = {
+        "OCR / Text Extraction": """
+CATEGORY-SPECIFIC: OCR / Text Extraction
+9-10: Verbatim match (case-insensitive, whitespace-flexible)
+7-8: Minor formatting differences (extra/missing punctuation, line breaks)
+5-6: Substantial content extracted but missing key parts
+3-4: Major omissions or significant extra content
+0-2: Hallucinations or mostly incorrect
+""",
+
+        "Numeric State Reading": """
+CATEGORY-SPECIFIC: Numeric State Reading
+9-10: All metrics correct with exact values
+7-8: Most metrics correct, minor rounding/formatting differences
+5-6: Some metrics correct, others missing/wrong
+3-4: Mostly incorrect metrics
+0-2: Wrong or hallucinated values
+""",
+
+        "Scene / Activity Summary": """
+CATEGORY-SPECIFIC: Scene / Activity Summary
+9-10: Accurate, concise, captures key activity
+7-8: Accurate but overly verbose or missing minor context
+5-6: Partially accurate, misses main activity
+3-4: Incorrect or irrelevant summary
+0-2: Wrong activity or off-topic
+""",
+
+        "Concise delta summary for display": """
+CATEGORY-SPECIFIC: Concise delta summary for display
+9-10: Correct, ONE short sentence as requested
+7-8: Correct but overly verbose (2-3 sentences)
+5-6: Correct but unacceptably verbose (4+ sentences)
+3-4: Partially correct, any length
+0-2: Wrong or irrelevant
+VERBOSITY PENALTY: If answer is correct but exceeds "one short sentence",
+subtract 2-3 points from the accuracy score.
+""",
+
+        "No-Change / Near-duplicate frames": """
+CATEGORY-SPECIFIC: No-Change / Near-duplicate frames
+10: Correctly answers "no" or "no meaningful change" only
+7-8: Correct but adds unnecessary explanation/description
+5-6: Correct but overly verbose (describes scene in detail)
+3-4: Partially correct
+0-2: Wrong (reports changes when there are none)
+VERBOSITY PENALTY: For "no change" answers, respond briefly. Overly verbose
+"no change" answers (describing the scene, explaining why) should be scored
+7-8/10 instead of 10/10.
+""",
+    }
+    return category_rubrics.get(category, "")
+
+
+def judge_response(question, grounded_answer, model_response, category=""):
+    """Use an LLM judge to score the model's response on a scale of 0-10.
+
+    Enhanced with rubrics and category-specific guidance.
+    """
+    general_rubric = get_general_rubric()
+    category_rubric = get_category_rubric(category)
+
     judge_prompt = (
-        f"Given this question:\n\"{question}\"\n\n"
-        f"The expected answer is:\n\"{grounded_answer}\"\n\n"
-        f"The model responded:\n\"{model_response}\"\n\n"
-        f"Rate how accurately the model's response matches the expected answer "
-        f"on a scale of 0 to 10, where 0 is completely wrong and 10 is when all points in the expected answer are covered. "
-        f"Reply with only a single number."
+        f"You are an expert judge scoring a Vision-Language Model's response.\n\n"
+        f"{general_rubric}\n"
+        f"{category_rubric}\n"
+        f"QUESTION:\n\"{question}\"\n\n"
+        f"EXPECTED ANSWER:\n\"{grounded_answer}\"\n\n"
+        f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
+        f"Based on the rubric above, rate the model's response on a scale of 0 to 10. "
+        f"Consider accuracy, completeness, and for applicable categories, conciseness.\n\n"
+        f"Reply with only a single number (0-10)."
     )
+
+    messages = [{"role": "user", "content": judge_prompt}]
+
+    try:
+        response_data, _ = call_openrouter(JUDGE_MODEL, messages, max_tokens=512)
+        choices = response_data.get("choices", [])
+        if choices:
+            msg = choices[0].get("message", {})
+            text = (msg.get("content") or "").strip()
+            if not text:
+                reasoning = (msg.get("reasoning") or "").strip()
+                if reasoning:
+                    text = reasoning
+            num_match = re.search(r'\b(10|\d)\b', text)
+            if num_match:
+                return int(num_match.group())
+        return None
+    except Exception as e:
+        print(f"    ⚠️  Judge API call failed: {e}")
+        return None
+
+
+def judge_change_detection(question, expected_changes, model_response, is_trivial, category=""):
+    """Judge a change-detection response with partial credit and rubrics.
+
+    For non-trivial cases, the model should list the expected changes. For
+    trivial cases (caret blink, clock tick), the model should report no meaningful
+    change. Returns a score 0-10 based on coverage of expected changes.
+    """
+    general_rubric = get_general_rubric()
+
+    # Category-specific rubric for change detection
+    change_rubric = """
+CATEGORY-SPECIFIC: Change Detection
+9-10: All expected changes identified, no false positives, appropriately concise
+7-8: Most changes caught, minor misses or extra details
+5-6: Some changes caught, significant misses
+3-4: Few changes caught, or false positives
+0-2: Wrong changes or misses critical deltas
+
+VERBOSITY PENALTY: For "no meaningful changes" answers, respond briefly.
+Overly verbose answers (describing the scene, explaining why there's no change)
+should be scored 7-8/10 instead of 10/10.
+"""
+
+    if is_trivial:
+        # Negative case: correct answer is "no meaningful change"
+        judge_prompt = (
+            f"You are an expert judge scoring a Vision-Language Model's change detection.\n\n"
+            f"{general_rubric}\n"
+            f"{change_rubric}\n"
+            f"QUESTION:\n\"{question}\"\n\n"
+            f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
+            f"The CORRECT ANSWER is that NOTHING meaningfully changed.\n"
+            f"(Trivial changes like caret blinks or clock ticks should be ignored.)\n\n"
+            f"Rate the model's response on a scale of 0 to 10:\n"
+            f"10 = correctly says no meaningful change, appropriately concise\n"
+            f"7-8 = correctly says no meaningful change but overly verbose\n"
+            f"0 = incorrectly reports a change\n\n"
+            f"Reply with only a single number."
+        )
+    else:
+        # Positive case: model should list the expected changes
+        changes_str = "\n".join(f"- {c}" for c in expected_changes)
+        judge_prompt = (
+            f"You are an expert judge scoring a Vision-Language Model's change detection.\n\n"
+            f"{general_rubric}\n"
+            f"{change_rubric}\n"
+            f"QUESTION:\n\"{question}\"\n\n"
+            f"EXPECTED CHANGES:\n{changes_str}\n\n"
+            f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
+            f"Rate how completely and accurately the model identified the expected changes:\n"
+            f"10 = all expected changes covered, no false positives\n"
+            f"7-8 = most changes covered, minor misses or extra details\n"
+            f"5-6 = some changes covered, significant misses\n"
+            f"0 = no changes covered or hallucinates extra changes\n\n"
+            f"Reply with only a single number."
+        )
 
     messages = [{"role": "user", "content": judge_prompt}]
 
@@ -268,33 +425,54 @@ def run_benchmark(model_name, base_url, api_key, tests, max_tokens, max_image_si
     total_output_tokens = 0
 
     for i, case in enumerate(tests, 1):
+        case_id = case.get("id", f"case-{i}")
+        part = case.get("part", 1)
         question = case["question"]
         grounded = case.get("grounded_answer", "")
-        image_path = case.get("image", "")
-        if not image_path:
-            print(f"\n  ❌ No image specified for test case {i}")
-            continue
-        if not os.path.exists(image_path):
-            print(f"\n  ❌ Image not found: {image_path}")
+        category = case.get("category", "")
+        is_trivial = case.get("trivial", False)
+        expected_changes = case.get("expected_changes", [])
+
+        # Get image(s): handle both single "image" and two-image "images"
+        image_paths = case.get("images", [])
+        if image_paths:
+            # Part 2: two-image case
+            pass
+        else:
+            # Part 1: single-image case
+            single_img = case.get("image", "")
+            if single_img:
+                image_paths = [single_img]
+
+        if not image_paths:
+            print(f"\n  ❌ No image(s) specified for test case {i}")
             continue
 
-        category = case.get("category", "")
-        print(f"\n  Image: {image_path}")
-        if category:
-            print(f"  Category: {category}")
+        # Verify all images exist
+        missing = [img for img in image_paths if not os.path.exists(img)]
+        if missing:
+            print(f"\n  ❌ Images not found: {missing}")
+            continue
+
+        print(f"\n  [{case_id}] Part {part} | {category}")
+        print(f"  Images: {', '.join(image_paths)}")
+        if is_trivial:
+            print(f"  (Trivial/no-change case)")
 
         try:
             inference = call_vlm_api(
-                base_url, api_key, model_name, image_path, question,
+                base_url, api_key, model_name, image_paths, question,
                 max_tokens, max_image_side,
             )
         except Exception as e:
             print(f"\n  ❌ API inference failed: {e}")
             results.append({
+                "id": case_id,
+                "part": part,
                 "question": question,
                 "model_response": f"ERROR: {e}",
                 "grounded_answer": grounded,
-                "image": image_path,
+                "images": image_paths,
                 "category": category,
                 "accuracy_score": None,
                 "time_seconds": 0,
@@ -302,6 +480,7 @@ def run_benchmark(model_name, base_url, api_key, tests, max_tokens, max_image_si
                 "output_tokens": 0,
                 "tokens_per_second": 0,
                 "peak_memory_gb": None,
+                "is_trivial": is_trivial,
             })
             continue
 
@@ -314,36 +493,47 @@ def run_benchmark(model_name, base_url, api_key, tests, max_tokens, max_image_si
         total_input_tokens += input_tokens
         total_output_tokens += output_tokens
 
-        if grounded.strip():
-            print(f"  🤖 Asking judge ({JUDGE_MODEL})...")
-            accuracy_score = judge_response(question, grounded, response_text)
-            if accuracy_score is not None:
-                if accuracy_score >= 7:
-                    status = f"✅ {accuracy_score}/10"
-                elif accuracy_score >= 4:
-                    status = f"⚠️  {accuracy_score}/10"
-                else:
-                    status = f"❌ {accuracy_score}/10"
-            else:
-                status = "📝 JUDGE FAILED"
+        # Judge scoring
+        if part == 2:
+            # Change detection case
+            print(f"  🤖 Asking judge ({JUDGE_MODEL}) for change detection...")
+            accuracy_score = judge_change_detection(
+                question, expected_changes, response_text, is_trivial, category
+            )
         else:
-            accuracy_score = None
-            status = "📝 INFO (no grounded answer)"
+            # Single-image case
+            if grounded.strip():
+                print(f"  🤖 Asking judge ({JUDGE_MODEL})...")
+                accuracy_score = judge_response(question, grounded, response_text, category)
+            else:
+                accuracy_score = None
 
-        print(f"\n[{i}/{len(tests)}] {status}")
+        if accuracy_score is not None:
+            if accuracy_score >= 7:
+                status = f"✅ {accuracy_score}/10"
+            elif accuracy_score >= 4:
+                status = f"⚠️  {accuracy_score}/10"
+            else:
+                status = f"❌ {accuracy_score}/10"
+        else:
+            status = "📝 JUDGE FAILED" if grounded.strip() else "📝 INFO"
+
+        print(f"  {status}")
         print(f"  Q:      {question[:100]}...")
         print(f"  Model:  {response_text[:400]}")
-        if grounded.strip():
+        if part == 1 and grounded.strip():
             print(f"  Truth:  {grounded}")
         if accuracy_score is not None:
             print(f"  Judge:  {accuracy_score}/10")
         print(f"  Time:   {elapsed:.2f}s | Input: {input_tokens} | Output: {output_tokens} | TPS: {tps:.1f}")
 
         results.append({
+            "id": case_id,
+            "part": part,
             "question": question,
             "model_response": response_text,
             "grounded_answer": grounded,
-            "image": image_path,
+            "images": image_paths,
             "category": category,
             "accuracy_score": accuracy_score,
             "time_seconds": round(elapsed, 2),
@@ -351,6 +541,7 @@ def run_benchmark(model_name, base_url, api_key, tests, max_tokens, max_image_si
             "output_tokens": output_tokens,
             "tokens_per_second": round(tps, 1),
             "peak_memory_gb": None,
+            "is_trivial": is_trivial,
         })
 
     total_elapsed = time.time() - total_start
@@ -407,7 +598,11 @@ def run_benchmark(model_name, base_url, api_key, tests, max_tokens, max_image_si
 # ---------------------------------------------------------------------------
 
 def generate_html_report(summaries, output_path):
-    """Generate an HTML report from benchmark results (single custom-API model)."""
+    """Generate an HTML report from benchmark results (single custom-API model).
+
+    Matches the format of local_benchmark.py: each test case shows image(s),
+    question, expected answer, and a comparison table with model responses.
+    """
     import html as html_lib
 
     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -429,37 +624,56 @@ def generate_html_report(summaries, output_path):
         comparison_rows += f"""
         <tr>
           <td>{html_lib.escape(s['model'])}</td>
-          <td>{html_lib.escape(s.get('endpoint', ''))}</td>
           <td>{s['avg_tokens_per_second']:.1f}</td>
           <td>{s['avg_per_case_s']:.2f}s</td>
           <td>{score_badge}</td>
+          <td>{s.get('avg_peak_memory_gb', 0):.2f} GB</td>
           <td>{s['total_input_tokens']}</td>
           <td>{s['total_output_tokens']}</td>
         </tr>"""
 
-    # Per-test-case sections
+    # Build per-test-case sections (image/question/expected shown once, model responses compared)
     max_cases = max((len(s.get("results", [])) for s in summaries), default=0)
     test_case_sections = ""
     for case_idx in range(max_cases):
+        # Get shared test case info from the first model that has this case
         case_info = None
         for s in summaries:
             results = s.get("results", [])
             if case_idx < len(results):
                 case_info = results[case_idx]
                 break
+
         if not case_info:
             continue
 
         question = case_info.get("question", "")
         grounded = case_info.get("grounded_answer", "")
-        img_path = case_info.get("image", "")
+        images = case_info.get("images", [case_info.get("image", "")])
         category = case_info.get("category", "")
+        is_trivial = case_info.get("is_trivial", False)
+        case_id = case_info.get("id", f"case-{case_idx+1}")
 
+        # Embed image(s)
         image_html = ""
-        if img_path and os.path.exists(img_path):
-            img_b64 = encode_image_to_base64(img_path)
-            image_html = f'<img src="{img_b64}" alt="{html_lib.escape(img_path)}" style="max-height:300px;border-radius:8px;border:1px solid #e2e8f0;" />'
+        for img_path in images:
+            if img_path and os.path.exists(img_path):
+                img_b64 = encode_image_to_base64(img_path)
+                if len(images) > 1:
+                    # Two-image case: show side-by-side with labels
+                    image_html += f'<div style="display:inline-block;margin-right:0.5rem;"><strong>Before:</strong><br><img src="{img_b64}" alt="{html_lib.escape(img_path)}" style="max-height:280px;border-radius:8px;border:1px solid #e2e8f0;" /><br>'
+                    idx = images.index(img_path)
+                    if idx + 1 < len(images):
+                        img_path2 = images[idx + 1]
+                        if img_path2 and os.path.exists(img_path2):
+                            img_b64_2 = encode_image_to_base64(img_path2)
+                            image_html += f'<strong>After:</strong><br><img src="{img_b64_2}" alt="{html_lib.escape(img_path2)}" style="max-height:280px;border-radius:8px;border:1px solid #e2e8f0;" />'
+                    image_html += '</div>'
+                else:
+                    image_html = f'<img src="{img_b64}" alt="{html_lib.escape(img_path)}" style="max-height:300px;border-radius:8px;border:1px solid #e2e8f0;" />'
+                break
 
+        # Build comparison rows: one row per model
         comparison_rows_html = ""
         for s in summaries:
             results = s.get("results", [])
@@ -479,19 +693,24 @@ def generate_html_report(summaries, output_path):
                 score_cell = '<td style="color:#999;">N/A</td>'
 
             response_escaped = html_lib.escape(r.get("model_response", ""))
+            time_sec = r.get('time_seconds') or 0
+            tps = r.get('tokens_per_second') or 0
+            mem_gb = r.get('peak_memory_gb') or 0
             comparison_rows_html += f"""
             <tr>
               <td>{html_lib.escape(s['model'])}</td>
               <td style="max-width:600px;">{response_escaped}</td>
               {score_cell}
-              <td>{r.get('time_seconds', 0):.2f}s</td>
-              <td>{r.get('tokens_per_second', 0):.1f}</td>
+              <td>{time_sec:.2f}s</td>
+              <td>{tps:.1f}</td>
+              <td>{mem_gb:.2f} GB</td>
             </tr>"""
 
         category_badge = f'<span style="background:#e0e7ff;color:#3730a3;padding:0.2rem 0.6rem;border-radius:9999px;font-size:0.8rem;font-weight:600;">{html_lib.escape(category)}</span>' if category else ''
+        trivial_badge = ' <span style="background:#fef3c7;color:#92400e;padding:0.1rem 0.3rem;border-radius:9999px;font-size:0.75rem;margin-left:0.5rem;">trivial</span>' if is_trivial else ''
         test_case_sections += f"""
     <div class="test-case-section">
-      <h2>Test Case {case_idx + 1} {category_badge}</h2>
+      <h2>Test Case {html_lib.escape(case_id)} {category_badge}{trivial_badge}</h2>
       <div class="case-info">
         {image_html}
         <div class="case-details">
@@ -501,7 +720,7 @@ def generate_html_report(summaries, output_path):
       </div>
       <table>
         <thead>
-          <tr><th>Model</th><th>Response</th><th>Score</th><th>Time</th><th>TPS</th></tr>
+          <tr><th>Model</th><th>Response</th><th>Score</th><th>Time</th><th>TPS</th><th>Peak Mem</th></tr>
         </thead>
         <tbody>{comparison_rows_html}
         </tbody>
@@ -542,7 +761,7 @@ def generate_html_report(summaries, output_path):
       <h2>Model Comparison</h2>
       <table>
         <thead>
-          <tr><th>Model</th><th>Endpoint</th><th>Avg TPS</th><th>Avg/Case</th><th>Avg Score</th><th>Tokens In</th><th>Tokens Out</th></tr>
+          <tr><th>Model</th><th>Avg TPS</th><th>Avg/Case</th><th>Avg Score</th><th>Avg Peak Mem</th><th>Tokens In</th><th>Tokens Out</th></tr>
         </thead>
         <tbody>{comparison_rows}
         </tbody>
@@ -631,19 +850,10 @@ def main():
             sys.exit(1)
         print(f"  Using model: {model_name}")
 
-    # Load test cases
+    # Load test cases (support both formats: direct list or {"cases": [...]} wrapper)
     with open(args.test_cases) as f:
-        tests = json.load(f)
-
-    # Validate images
-    for i, case in enumerate(tests, 1):
-        img = case.get("image", "")
-        if not img:
-            print(f"ERROR: Test case {i} has no image specified")
-            sys.exit(1)
-        if not os.path.exists(img):
-            print(f"ERROR: Image not found: {img} (test case {i})")
-            sys.exit(1)
+        test_data = json.load(f)
+    tests = test_data.get("cases", test_data) if isinstance(test_data, dict) else test_data
 
     print("=" * 70)
     print("  CUSTOM-API VLM BENCHMARK SUITE")
@@ -654,6 +864,25 @@ def main():
     print(f"  Max image side: {args.max_image_side}px")
     print(f"  Judge:      {JUDGE_MODEL} (via OpenRouter)")
     print("=" * 70)
+
+    # Validate images exist (for both single and multi-image cases)
+    for i, case in enumerate(tests, 1):
+        images = case.get("images", [])
+        if images:
+            # Part 2: multi-image case
+            for img in images:
+                if not os.path.exists(img):
+                    print(f"ERROR: Image not found: {img} (test case {i})")
+                    sys.exit(1)
+        else:
+            # Part 1: single-image case
+            img = case.get("image", "")
+            if not img:
+                print(f"ERROR: Test case {i} has no image specified")
+                sys.exit(1)
+            if not os.path.exists(img):
+                print(f"ERROR: Image not found: {img} (test case {i})")
+                sys.exit(1)
 
     summary = run_benchmark(
         model_name, args.base_url, args.api_key, tests,
