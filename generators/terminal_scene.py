@@ -84,7 +84,9 @@ if __name__ == "__main__":
                      lines=["wget https://example.com/file.zip",
                             "--2024-06-29 12:34:56--  https://example.com/file.zip",
                             "Length: 102400 (100K) [application/zip]",
-                            "Saving to: 'file.zip'"],
+                            "Saving to: 'file.zip'",
+                            "file.zip            100%[===================>] 102.4K  --.-KB/s    in 0.001s",
+                            "2024-06-29 12:34:56 (102 MB/s) - 'file.zip' saved [102400/102400]"],
                      prompt_line="user@host:~/Downloads$")
 
     print("\n✅ Generated 3 terminal samples")

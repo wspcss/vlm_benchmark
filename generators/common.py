@@ -55,8 +55,10 @@ def get_font(size, bold=False, mono=False):
     names = mono_names if mono else sans_names
 
     for name in names:
-        # Try standard truetype paths
-        for base in ["/usr/share/fonts/truetype", "/usr/share/fonts"]:
+        # Try standard truetype paths (Linux and macOS)
+        for base in ["/usr/share/fonts/truetype", "/usr/share/fonts", "/System/Library/Fonts", "/Library/Fonts"]:
+            if not os.path.exists(base):
+                continue
             for f in os.listdir(base):
                 if name.lower() in f.lower() and f.endswith(".ttf"):
                     if bold and "bold" not in f.lower():
