@@ -23,8 +23,8 @@
       "part": 1,
       "category": "OCR / Text Extraction",
       "image": "images/synth/term_02.png",
-      "question": "Extract all text shown in the terminal, verbatim.",
-      "grounded_answer": "#4ec9b0devdev@vm:~/projects$ git clone https://github.com/example/repo.git\nCloning into 'repo'...\nremote: Enumerating objects: 150, done.",
+      "question": "What text is shown in the terminal? Output only the extracted text, verbatim. Do not include any introduction or description.",
+      "grounded_answer": "#4ec9b0dev@vm:~/projects$ git clone https://github.com/example/repo.git\nCloning into 'repo'...\nremote: Enumerating objects: 150, done.",
       "tags": ["synthetic", "terminal", "ocr"]
     },
     {
@@ -32,7 +32,7 @@
       "part": 1,
       "category": "OCR / Text Extraction",
       "image": "images/synth/textdoc_01.png",
-      "question": "Extract all text shown in the document, verbatim.",
+      "question": "What text is shown in the document? Output only the extracted text, verbatim. Do not include any introduction or description.",
       "grounded_answer": "This is a sample text document.\nIt contains multiple paragraphs.\nEach paragraph demonstrates text extraction.\nThe quick brown fox jumps over the lazy dog.\nPack my box with five dozen liquor jugs.",
       "tags": ["synthetic", "textdoc", "ocr"]
     },
@@ -41,7 +41,7 @@
       "part": 1,
       "category": "OCR / Text Extraction",
       "image": "images/synth/textdoc_03.png",
-      "question": "Extract all text shown in the document, verbatim.",
+      "question": "What text is shown in the document? Output only the extracted text, verbatim. Do not include any introduction or description.",
       "grounded_answer": "Project documentation starts here.\nIntroduction to the system architecture.\nKey components include the frontend and backend.\nThe database stores user preferences securely.\nDeployment is automated via CI/CD pipeline.\nFor questions, contact the team lead.",
       "tags": ["synthetic", "textdoc", "ocr"]
     },
@@ -95,7 +95,7 @@
       "part": 1,
       "category": "Progress / Task Status",
       "image": "images/synth/term_03.png",
-      "question": "What task is running and what is its status?",
+      "question": "Describe the running task and its status in one short sentence.",
       "grounded_answer": "A wget download for file.zip has completed (100% downloaded, 102.4K saved).",
       "tags": ["synthetic", "terminal", "progress"]
     },

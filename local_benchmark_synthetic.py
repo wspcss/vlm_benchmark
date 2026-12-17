@@ -274,11 +274,20 @@ def get_category_rubric(category):
     category_rubrics = {
         "OCR / Text Extraction": """
 CATEGORY-SPECIFIC: OCR / Text Extraction
-9-10: Verbatim match (case-insensitive, whitespace-flexible)
-7-8: Minor formatting differences (extra/missing punctuation, line breaks)
-5-6: Substantial content extracted but missing key parts
-3-4: Major omissions or significant extra content
-0-2: Hallucinations or mostly incorrect
+10: Perfect text content - all correct words/numbers, no errors
+9: Excellent - perfect content, tiny differences (extra spaces, capitalization)
+8: Very good - correct content, very minor omissions or additions
+7: Good - mostly correct content, minor errors/omissions
+6: Fair - correct main content, noticeable errors
+5: Mixed correct/incorrect content
+0-4: Poor to terrible extraction
+
+CRITICAL INSTRUCTIONS:
+- Focus on TEXT CONTENT ACCURACY - the actual words and numbers
+- IGNORE formatting differences: line breaks, extra spaces, indentation
+- IGNORE if text is split across more/fewer lines than expected
+- Score based on whether all important content is present and correct
+- Minor spacing/line break variations should NOT reduce the score
 """,
 
         "Numeric State Reading": """

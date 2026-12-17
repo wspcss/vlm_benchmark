@@ -97,7 +97,58 @@ For questions about UI elements appearing/disappearing/changing, accept multiple
     return ""
 
 
-def judge_change_detection_flexible(question, expected_changes, model_response, is_trivial, category):
+def judge_ocr_response(question, grounded_answer, model_response, category, judge_model=None):
+    """Judge an OCR/text extraction response - compare extracted text to expected text."""
+    general_rubric = get_general_rubric()
+
+    judge_prompt = (
+        f"You are an expert judge scoring a Vision-Language Model's OCR/text extraction response.\n\n"
+        f"{general_rubric}\n"
+        f"QUESTION:\n\"{question}\"\n\n"
+        f"EXPECTED TEXT (grounded answer):\n\"{grounded_answer}\"\n\n"
+        f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
+        f"Rate how accurately and completely the model extracted the text:\n"
+        f"10: Perfect text content - all correct words/numbers, no errors\n"
+        f"9: Excellent - perfect content, tiny differences (extra spaces, capitalization)\n"
+        f"8: Very good - correct content, very minor omissions or additions\n"
+        f"7: Good - mostly correct content, minor errors/omissions\n"
+        f"6: Fair - correct main content, noticeable errors\n"
+        f"5: Mixed correct/incorrect content\n"
+        f"0-4: Poor to terrible extraction\n\n"
+        f"CRITICAL INSTRUCTIONS:\n"
+        f"- Focus on TEXT CONTENT ACCURACY - the actual words and numbers\n"
+        f"- IGNORE formatting differences: line breaks, extra spaces, indentation\n"
+        f"- IGNORE if text is split across more/fewer lines than expected\n"
+        f"- Score based on whether all important content is present and correct\n"
+        f"- Minor spacing/line break variations should NOT reduce the score\n"
+        f"- The model should output only the extracted text without conversational filler\n\n"
+        f"Reply with only a single number (0-10)."
+    )
+
+    messages = [{"role": "user", "content": judge_prompt}]
+
+    try:
+        response_data, error = call_openrouter(judge_model or JUDGE_MODEL, messages, max_tokens=512)
+        if error:
+            return None, error
+
+        choices = response_data.get("choices", [])
+        if choices:
+            msg = choices[0].get("message", {})
+            text = (msg.get("content") or "").strip()
+            if not text:
+                reasoning = (msg.get("reasoning") or "").strip()
+                if reasoning:
+                    text = reasoning
+            num_match = re.search(r'\b(10|\d)\b', text)
+            if num_match:
+                return int(num_match.group()), None
+        return None, "No score found in response"
+    except Exception as e:
+        return None, f"Judge API call failed: {e}"
+
+
+def judge_change_detection_flexible(question, expected_changes, model_response, is_trivial, category, judge_model=None):
     """Judge a change-detection response with flexible terminology acceptance."""
     general_rubric = get_general_rubric()
     category_rubric = get_category_rubric(category)
@@ -127,7 +178,7 @@ def judge_change_detection_flexible(question, expected_changes, model_response, 
     messages = [{"role": "user", "content": judge_prompt}]
 
     try:
-        response_data, error = call_openrouter(JUDGE_MODEL, messages, max_tokens=512)
+        response_data, error = call_openrouter(judge_model or JUDGE_MODEL, messages, max_tokens=512)
         if error:
             return None, error
 
@@ -147,7 +198,7 @@ def judge_change_detection_flexible(question, expected_changes, model_response, 
         return None, f"Judge API call failed: {e}"
 
 
-def rejudge_specific_cases(input_json, target_cases, output_json):
+def rejudge_specific_cases(input_json, target_cases, output_json, judge_model=None):
     """Re-judge specific test cases with updated grounded answers."""
     print(f"Loading results from {input_json}...")
     with open(input_json) as f:
@@ -155,7 +206,7 @@ def rejudge_specific_cases(input_json, target_cases, output_json):
 
     print(f"Target test cases: {target_cases}")
     print(f"Models to re-judge: {len(summaries)}")
-    print(f"Judge: {JUDGE_MODEL}")
+    print(f"Judge: {judge_model or JUDGE_MODEL}")
 
     total_cases = len(target_cases) * len(summaries)
     current_case = 0
@@ -188,11 +239,23 @@ def rejudge_specific_cases(input_json, target_cases, output_json):
 
                     print(f"  Response: {model_response[:80]}...")
 
-                    # Re-judge with flexible terminology
-                    print(f"  🤖 Re-judging with flexible terminology...")
-                    new_score, error = judge_change_detection_flexible(
-                        question, expected_changes, model_response, is_trivial, category
-                    )
+                    # Detect task type and use appropriate judge function
+                    case_id = r.get("id", "")
+                    is_change_detection = case_id.startswith("C")  # Part 2: Change detection
+                    is_ocr_task = case_id.startswith("S")  # Part 1: OCR/Scene summary
+
+                    if is_ocr_task:
+                        # Use OCR-specific judge for Part 1 tasks
+                        print(f"  🤖 Re-judging with OCR judge...")
+                        new_score, error = judge_ocr_response(
+                            question, grounded, model_response, category, judge_model=judge_model or JUDGE_MODEL
+                        )
+                    else:
+                        # Use change detection judge for Part 2 tasks
+                        print(f"  🤖 Re-judging with change detection judge...")
+                        new_score, error = judge_change_detection_flexible(
+                            question, expected_changes, model_response, is_trivial, category, judge_model=judge_model or JUDGE_MODEL
+                        )
 
                     if error:
                         print(f"  ❌ Judge error: {error}")
@@ -245,11 +308,17 @@ def main():
     parser.add_argument("--cases", nargs="+", default=["C4-01", "C4-02"],
                        help="Test case IDs to re-judge (default: C4-01 C4-02)")
     parser.add_argument("--output", help="Output JSON file (default: auto-generated)")
+    parser.add_argument("--judge-model", default="openai/gpt-5.4-mini",
+                       help="Judge model to use via OpenRouter (default: openai/gpt-5.4-mini)")
     args = parser.parse_args()
 
     if not API_KEY:
         print("ERROR: OPENROUTER_API_KEY not found in environment")
         sys.exit(1)
+
+    # Update global judge model
+    global JUDGE_MODEL
+    JUDGE_MODEL = args.judge_model
 
     # Generate output filename
     timestamp = time.strftime("%Y%m%d_%H%M%S")
@@ -260,7 +329,7 @@ def main():
         output_json = f"output/{base}_updated_{timestamp}.json"
 
     # Re-judge the specific cases
-    summaries = rejudge_specific_cases(args.input_json, args.cases, output_json)
+    summaries = rejudge_specific_cases(args.input_json, args.cases, output_json, judge_model=args.judge_model)
 
     print(f"\nNext: Generate updated HTML report")
     print(f"Run: python3.11 generate_updated_html.py {output_json}")

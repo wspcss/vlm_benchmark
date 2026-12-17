@@ -1,3 +1,40 @@
+# TODO — Synthetic benchmark suite: known bugs (parked 2026-07-07, fix later)
+
+Bugs found while reviewing the synthetic suite (`local_benchmark_synthetic.py`,
+`rejudge_cases.py`, `full_test.json`, `generators/`). None fixed yet — parked here.
+
+1. **Theme color leaks into rendered terminal text** — `generators/terminal_scene.py:33`
+   draws `f"{THEME_TERMINAL['prompt']}{prompt_line}"`, so the hex string `#4ec9b0`
+   (from `generators/common.py:39`) is rendered as literal text before the prompt in
+   **every terminal image** (`term_01/02/03`, all `pair_term_*`, `pair_caret_blink*`).
+   The S2-01 `grounded_answer` in `full_test.json` was patched to *include* the leak
+   (`#4ec9b0dev@vm:...`) instead of fixing the generator. Fix: remove the color string
+   from the drawn text, regenerate all terminal images, restore clean grounded answers.
+2. **`rejudge_cases.py` reads the wrong key for trivial cases** — results are saved
+   with `"is_trivial"` (see `local_benchmark_synthetic.py` results dict) but
+   `rejudge_cases.py` reads `r.get("trivial", False)`, so trivial C5/C6 cases would be
+   re-judged as non-trivial. Also `judge_change_detection_flexible()` never branches on
+   `is_trivial` at all — a trivial case gets an empty "EXPECTED CHANGES:" block and a
+   prompt that demands the model acknowledge a change. Re-judging trivial cases is
+   currently broken end-to-end.
+3. **`strip_box_markers()` dead code** — `local_benchmark_synthetic.py:157` calls
+   `.replace("```", "")` twice (second call is a no-op duplicate); stripping backtick
+   fences is also unrelated to the function's stated purpose (GLM box markers).
+4. **Failed cases silently inflate averages** — inference errors and judge failures set
+   `accuracy_score: None`, and `avg_judge_score` averages only scored cases. A model
+   that errors on all Part-2 multi-image cases gets ranked on Part 1 alone. Decide:
+   score hard failures as 0, or surface `scored_cases`/coverage prominently in the HTML.
+5. **`full_test.json` metadata** — `"generated_at": "2024-06-29"` should be 2026-06-29.
+6. **C4-01 / C4-02 duplicate asset** — both use the identical `pair_toast_*` pair with
+   near-identical questions, double-weighting one image in the category score.
+7. **`rejudge_cases.py` sends every Part-1 case to the OCR judge** — routing is by ID
+   prefix (`S*` → `judge_ocr_response()`), so scene summaries (S1), numeric reading
+   (S3), error detection (S4) and progress (S5) are re-scored with the OCR/text-extraction
+   rubric instead of their category rubric. Only S2 is OCR. Fix: route on `category`
+   (OCR only for "OCR / Text Extraction"), else use the standard `judge_response()` path.
+
+---
+
 # Progress — Image-size stability matrix for local VLMs
 
 _Last updated: 2026-06-18. GPU-contamination fix DONE; full clean matrix produced._
