@@ -413,10 +413,11 @@ def sanitize_model_name(model_name):
     return model_name.replace("/", "_").strip()
 
 
-def run_benchmark(model_name, base_url, api_key, tests, max_tokens, max_image_side):
+def run_benchmark(model_name, base_url, api_key, tests, max_tokens, max_image_side, label=None):
     """Run benchmark for a single model served by the custom API."""
+    label = label or model_name
     print(f"\n{'=' * 70}")
-    print(f"CUSTOM-API VLM BENCHMARK: {model_name}")
+    print(f"CUSTOM-API VLM BENCHMARK: {label}  ({model_name} @ {base_url})")
     print(f"{'=' * 70}")
 
     results = []
@@ -579,6 +580,7 @@ def run_benchmark(model_name, base_url, api_key, tests, max_tokens, max_image_si
 
     summary = {
         "model": model_name,
+        "label": label,
         "endpoint": base_url,
         "total_cases": len(results),
         "scored_cases": total_scored,
@@ -623,7 +625,7 @@ def generate_html_report(summaries, output_path):
 
         comparison_rows += f"""
         <tr>
-          <td>{html_lib.escape(s['model'])}</td>
+          <td>{html_lib.escape(s.get('label', s['model']))}</td>
           <td>{s['avg_tokens_per_second']:.1f}</td>
           <td>{s['avg_per_case_s']:.2f}s</td>
           <td>{score_badge}</td>
@@ -698,7 +700,7 @@ def generate_html_report(summaries, output_path):
             mem_gb = r.get('peak_memory_gb') or 0
             comparison_rows_html += f"""
             <tr>
-              <td>{html_lib.escape(s['model'])}</td>
+              <td>{html_lib.escape(s.get('label', s['model']))}</td>
               <td style="max-width:600px;">{response_escaped}</td>
               {score_cell}
               <td>{time_sec:.2f}s</td>
@@ -808,6 +810,14 @@ def main():
                         help="Base URL of the OpenAI-compatible server "
                              "(e.g. http://192.168.1.10:8000). "
                              "Default: env VLM_API_BASE_URL.")
+    parser.add_argument("--endpoint", action="append", default=[],
+                        metavar="URL[,MODEL[,LABEL]]",
+                        help="An endpoint to benchmark, as comma-separated "
+                             "URL[,MODEL[,LABEL]]. Repeat to compare several "
+                             "endpoints side-by-side in one merged report. "
+                             "MODEL is auto-detected via /v1/models if omitted; "
+                             "LABEL is the display name (defaults to MODEL@URL). "
+                             "When given, --base-url/--model are ignored.")
     parser.add_argument("--model", type=str, default=None,
                         help="Model id to use. If omitted, the first model "
                              "reported by GET /v1/models is used.")
@@ -832,23 +842,44 @@ def main():
         OPENROUTER_API_KEY = args.api_key_judge
     JUDGE_MODEL = args.judge_model
 
-    if not args.base_url:
-        print("ERROR: --base-url is required (or set VLM_API_BASE_URL in .env).")
-        sys.exit(1)
     if not OPENROUTER_API_KEY:
         print("ERROR: OPENROUTER_API_KEY not set — needed for judge scoring.")
         sys.exit(1)
 
-    # Resolve model id
-    if args.model:
-        model_name = args.model
+    # Build the list of endpoints to benchmark. Prefer repeated --endpoint
+    # (side-by-side comparison); otherwise fall back to a single
+    # --base-url/--model endpoint. Each entry: (base_url, model, label).
+    endpoints = []
+    if args.endpoint:
+        for raw in args.endpoint:
+            parts = [p.strip() for p in raw.split(",")]
+            base_url = parts[0]
+            model = parts[1] if len(parts) > 1 and parts[1] else None
+            label = parts[2] if len(parts) > 2 and parts[2] else None
+            if not base_url:
+                print(f"ERROR: --endpoint '{raw}' has no URL.")
+                sys.exit(1)
+            endpoints.append([base_url, model, label])
     else:
-        print(f"No --model given; querying {args.base_url}/v1/models ...")
-        model_name = discover_model(args.base_url, args.api_key)
-        if not model_name:
-            print("ERROR: could not determine model id. Pass --model explicitly.")
+        if not args.base_url:
+            print("ERROR: pass --endpoint URL (repeatable) or --base-url "
+                  "(or set VLM_API_BASE_URL in .env).")
             sys.exit(1)
-        print(f"  Using model: {model_name}")
+        endpoints.append([args.base_url, args.model, None])
+
+    # Resolve model id (auto-detect when omitted) and default label per endpoint.
+    for ep in endpoints:
+        base_url, model, label = ep
+        if not model:
+            print(f"No model given for {base_url}; querying /v1/models ...")
+            model = discover_model(base_url, args.api_key)
+            if not model:
+                print(f"ERROR: could not determine model id for {base_url}. "
+                      f"Pass it as --endpoint {base_url},MODEL.")
+                sys.exit(1)
+            print(f"  Using model: {model}")
+        ep[1] = model
+        ep[2] = label or f"{model} @ {base_url}"
 
     # Load test cases (support both formats: direct list or {"cases": [...]} wrapper)
     with open(args.test_cases) as f:
@@ -857,8 +888,8 @@ def main():
 
     print("=" * 70)
     print("  CUSTOM-API VLM BENCHMARK SUITE")
-    print(f"  Endpoint:  {args.base_url}")
-    print(f"  Model:     {model_name}")
+    for base_url, model, label in endpoints:
+        print(f"  Endpoint:  {label}  ({model} @ {base_url})")
     print(f"  Test cases: {len(tests)}")
     print(f"  Max tokens: {args.max_tokens}")
     print(f"  Max image side: {args.max_image_side}px")
@@ -884,24 +915,29 @@ def main():
                 print(f"ERROR: Image not found: {img} (test case {i})")
                 sys.exit(1)
 
-    summary = run_benchmark(
-        model_name, args.base_url, args.api_key, tests,
-        args.max_tokens, args.max_image_side,
-    )
+    summaries = []
+    for base_url, model, label in endpoints:
+        summaries.append(run_benchmark(
+            model, base_url, args.api_key, tests,
+            args.max_tokens, args.max_image_side, label,
+        ))
 
     # Save results
     timestamp = time.strftime("%Y%m%d_%H%M%S")
     output_dir = "output"
     os.makedirs(output_dir, exist_ok=True)
-    model_label = sanitize_model_name(model_name)
+    if len(summaries) == 1:
+        file_label = sanitize_model_name(summaries[0]["model"])
+    else:
+        file_label = f"compare_{len(summaries)}models"
 
-    json_output = os.path.join(output_dir, f"api_results_{model_label}_{timestamp}.json")
+    json_output = os.path.join(output_dir, f"api_results_{file_label}_{timestamp}.json")
     with open(json_output, "w") as f:
-        json.dump([summary], f, indent=2)
+        json.dump(summaries, f, indent=2)
     print(f"\nCombined results saved to: {json_output}")
 
-    html_output = os.path.join(output_dir, f"api_results_{model_label}_{timestamp}.html")
-    generate_html_report([summary], html_output)
+    html_output = os.path.join(output_dir, f"api_results_{file_label}_{timestamp}.html")
+    generate_html_report(summaries, html_output)
     print(f"HTML report saved to: {html_output}")
 
     print("\n" + "=" * 70)

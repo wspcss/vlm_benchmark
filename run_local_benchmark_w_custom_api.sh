@@ -9,4 +9,4 @@ cd "$(dirname "$0")"
 set -a
 source .env
 set +a
-python3 local_benchmark_w_custom_api.py "$@"
+python3.11 local_benchmark_w_custom_api.py "$@"
