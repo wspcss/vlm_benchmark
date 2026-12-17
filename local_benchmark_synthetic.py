@@ -159,15 +159,38 @@ def strip_box_markers(text):
     return text.strip()
 
 
-def run_local_inference(model, processor, image_path, question, max_tokens):
-    """Run inference on a local mlx_vlm model and return results."""
-    prompt = apply_chat_template(
+def build_prompt(model, processor, question, num_images):
+    """Build the chat prompt with thinking disabled.
+
+    Qwen4 ships its chat template on the tokenizer (remote code), not the
+    processor, so mlx_vlm's apply_chat_template silently falls back to the bare
+    question with no turn markers and no thinking control. For Qwen4 only, use
+    the tokenizer's own template; every other model keeps the mlx_vlm path.
+    """
+    model_type = getattr(model.config, "model_type", "") or ""
+    tokenizer = getattr(processor, "tokenizer", None)
+    if model_type.startswith("qwen4") and not getattr(processor, "chat_template", None) \
+            and hasattr(tokenizer, "apply_chat_template"):
+        messages = [{
+            "role": "user",
+            "content": [{"type": "image"} for _ in range(num_images)]
+                       + [{"type": "text", "text": question}],
+        }]
+        return tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True, enable_thinking=False,
+        )
+    return apply_chat_template(
         processor,
         model.config,
         question,
-        num_images=1,
+        num_images=num_images,
         enable_thinking=False,
     )
+
+
+def run_local_inference(model, processor, image_path, question, max_tokens):
+    """Run inference on a local mlx_vlm model and return results."""
+    prompt = build_prompt(model, processor, question, num_images=1)
 
     image = load_image(image_path)
 
@@ -210,13 +233,7 @@ def run_local_inference_multi(model, processor, image_paths, question, max_token
     are confirmed to support multi-image. Other models may fail in their chat template.
     """
     num_images = len(image_paths)
-    prompt = apply_chat_template(
-        processor,
-        model.config,
-        question,
-        num_images=num_images,
-        enable_thinking=False,
-    )
+    prompt = build_prompt(model, processor, question, num_images=num_images)
 
     # Load all images as PIL objects
     images = [load_image(p) for p in image_paths]
@@ -687,6 +704,8 @@ def main():
                         help=f"Max tokens to generate (default: {MAX_TOKENS})")
     parser.add_argument("--api-key", type=str, default=None,
                         help="OpenRouter API key for judge scoring (overrides env var)")
+    parser.add_argument("--trust-remote-code", action="store_true",
+                        help="Allow the model repo's own Python code to run (needed by Qwen4's tokenizer)")
     parser.add_argument("--judge-model", type=str, default=JUDGE_MODEL,
                         help=f"Model to use for judge scoring (default: {JUDGE_MODEL})")
     args = parser.parse_args()
@@ -786,7 +805,10 @@ def main():
         print(f"{'─' * 70}")
 
         try:
-            model, processor = mlx_load(model_name)
+            if args.trust_remote_code:
+                model, processor = mlx_load(model_name, trust_remote_code=True)
+            else:
+                model, processor = mlx_load(model_name)
         except Exception as e:
             print(f"\n  ❌ Failed to load model: {e}")
             failed.append(model_name)
