@@ -17,6 +17,12 @@ Bugs found while reviewing the synthetic suite (`local_benchmark_synthetic.py`,
    `is_trivial` at all — a trivial case gets an empty "EXPECTED CHANGES:" block and a
    prompt that demands the model acknowledge a change. Re-judging trivial cases is
    currently broken end-to-end.
+   **FIXED 2026-12-17:** `rejudge_cases.py` and `rerun_specific_cases.py` now read
+   question/grounded answer/`trivial` from the current `full_test.json` and score
+   change cases with the benchmark's own `judge_change_detection` (which has the
+   no-change branch). The separate "flexible" judge was removed. Also, result files
+   never stored `expected_changes`, so earlier re-judges ran against an empty list;
+   that field is now gone and `grounded_answer` is the single expected answer.
 3. **`strip_box_markers()` dead code** — `local_benchmark_synthetic.py:157` calls
    `.replace("```", "")` twice (second call is a no-op duplicate); stripping backtick
    fences is also unrelated to the function's stated purpose (GLM box markers).

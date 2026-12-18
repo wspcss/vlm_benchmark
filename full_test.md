@@ -133,7 +133,6 @@ Two-image change detection (Part 2) — new shape with a pair + known deltas:
   "category": "Numeric / Value Change",
   "images": ["images/synth/before_c201.png", "images/synth/after_c201.png"],
   "question": "Compare the two screenshots. List every meaningful change and its direction.",
-  "expected_changes": ["Download progress increased from 20% to 45%"],
   "grounded_answer": "Download progress: 20% -> 45%",
   "change_type": "numeric",
   "trivial": false,
@@ -141,8 +140,14 @@ Two-image change detection (Part 2) — new shape with a pair + known deltas:
 }
 ```
 
-- C5/C6 cases set `"trivial": true` and `expected_changes: []` → the model is
-  *correct* only if it reports no meaningful change.
+- C5/C6 cases set `"trivial": true` → the model is *correct* only if it reports
+  no meaningful change.
+- **Schema change (2026-12-17):** Part 2 originally also had an `expected_changes`
+  list for the judge, written separately from `grounded_answer`. The two drifted
+  (judge saw a vaguer list than the report showed), and result files never stored
+  the list, so re-judging always got an empty one. It was removed: `grounded_answer`
+  is now the single expected answer for every case, used by all judges and shown in
+  the report. The milestone notes below describe the original design.
 - IDs are stable (`S{n}-NN`, `C{n}-NN`) so reports/reports can join across runs.
 
 ---

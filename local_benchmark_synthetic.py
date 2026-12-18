@@ -392,12 +392,13 @@ def judge_response(question, grounded_answer, model_response, category=""):
         return None
 
 
-def judge_change_detection(question, expected_changes, model_response, is_trivial, category=""):
+def judge_change_detection(question, grounded_answer, model_response, is_trivial, category=""):
     """Judge a change-detection response with partial credit and rubrics.
 
-    For non-trivial cases, the model should list the expected changes. For
-    trivial cases (caret blink, clock tick), the model should report no meaningful
-    change. Returns a score 0-10 based on coverage of expected changes.
+    For non-trivial cases, the model should describe the change(s) in the
+    grounded answer. For trivial cases (caret blink, clock tick), the model should
+    report no meaningful change. Returns a score 0-10 based on coverage of the
+    expected change(s).
     """
     general_rubric = get_general_rubric()
 
@@ -432,16 +433,15 @@ should be scored 7-8/10 instead of 10/10.
             f"Reply with only a single number."
         )
     else:
-        # Positive case: model should list the expected changes
-        changes_str = "\n".join(f"- {c}" for c in expected_changes)
+        # Positive case: model should describe the change(s) in the grounded answer
         judge_prompt = (
             f"You are an expert judge scoring a Vision-Language Model's change detection.\n\n"
             f"{general_rubric}\n"
             f"{change_rubric}\n"
             f"QUESTION:\n\"{question}\"\n\n"
-            f"EXPECTED CHANGES:\n{changes_str}\n\n"
+            f"EXPECTED ANSWER:\n\"{grounded_answer}\"\n\n"
             f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
-            f"Rate how completely and accurately the model identified the expected changes:\n"
+            f"Rate how completely and accurately the model identified the change(s) in the expected answer:\n"
             f"10 = all expected changes covered, no false positives\n"
             f"7-8 = most changes covered, minor misses or extra details\n"
             f"5-6 = some changes covered, significant misses\n"
@@ -492,7 +492,6 @@ def run_benchmark(model_name, model, processor, tests, max_tokens):
         grounded = case.get("grounded_answer", "")
         category = case.get("category", "")
         is_trivial = case.get("trivial", False)
-        expected_changes = case.get("expected_changes", [])
 
         # Get image(s): handle both single "image" and two-image "images"
         image_paths = case.get("images", [])
@@ -571,7 +570,7 @@ def run_benchmark(model_name, model, processor, tests, max_tokens):
             if is_trivial:
                 print(f"  (Trivial/no-change case)")
             accuracy_score = judge_change_detection(
-                question, expected_changes, response_text, is_trivial, category
+                question, grounded, response_text, is_trivial, category
             )
         else:
             # Single-image case

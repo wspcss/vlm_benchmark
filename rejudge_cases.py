@@ -79,24 +79,6 @@ SCORING RUBRIC (0-10 scale):
 """
 
 
-def get_category_rubric(category):
-    """Return category-specific scoring guidance with flexible terminology."""
-    if category == "UI Structural Change":
-        return """
-CATEGORY-SPECIFIC: UI Structural Change
-For questions about UI elements appearing/disappearing/changing, accept multiple correct terminologies:
-- "notification toast", "toast notification", "dialog box", "notification dialog",
-- "notification box", "updates available dialog/toast" should all be considered correct.
-
-9-10: Correctly identifies UI change, appropriately concise, uses any accepted terminology
-7-8: Correctly identifies UI change but overly verbose or minor terminology issues
-5-6: Partially correct or vague about the change
-3-4: Incorrect change identification
-0-2: Wrong or missed the change entirely
-"""
-    return ""
-
-
 def judge_ocr_response(question, grounded_answer, model_response, category, judge_model=None):
     """Judge an OCR/text extraction response - compare extracted text to expected text."""
     general_rubric = get_general_rubric()
@@ -148,61 +130,34 @@ def judge_ocr_response(question, grounded_answer, model_response, category, judg
         return None, f"Judge API call failed: {e}"
 
 
-def judge_change_detection_flexible(question, expected_changes, model_response, is_trivial, category, judge_model=None):
-    """Judge a change-detection response with flexible terminology acceptance."""
-    general_rubric = get_general_rubric()
-    category_rubric = get_category_rubric(category)
+def judge_change_detection_benchmark(question, grounded_answer, model_response, is_trivial, category, judge_model=None):
+    """Score with the same change-detection judge the benchmark uses.
 
-    changes_str = "\n".join(f"- {c}" for c in expected_changes)
-
-    judge_prompt = (
-        f"You are an expert judge scoring a Vision-Language Model's response.\n\n"
-        f"{general_rubric}\n"
-        f"{category_rubric}\n"
-        f"QUESTION:\n\"{question}\"\n\n"
-        f"EXPECTED CHANGES:\n{changes_str}\n\n"
-        f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
-        f"Rate how completely and accurately the model identified the expected changes.\n"
-        f"IMPORTANT: Accept multiple correct terminologies - notification/toast/dialog/box are all valid.\n\n"
-        f"CRITICAL INSTRUCTION:\n"
-        f"  - If expected_changes list is NOT empty AND model says 'no change'/'nothing changed'/'no changes' → 0/10\n"
-        f"  - The model MUST acknowledge that a change occurred\n"
-        f"  - Toasts/notifications DO count as UI changes\n\n"
-        f"10 = all expected changes covered, no false positives, appropriate terminology\n"
-        f"7-8 = most changes covered, minor misses or verbosity\n"
-        f"5-6 = some coverage, significant misses\n"
-        f"0 = no changes covered OR model says 'no change' when changes occurred\n\n"
-        f"Reply with only a single number (0-10)."
-    )
-
-    messages = [{"role": "user", "content": judge_prompt}]
-
-    try:
-        response_data, error = call_openrouter(judge_model or JUDGE_MODEL, messages, max_tokens=512)
-        if error:
-            return None, error
-
-        choices = response_data.get("choices", [])
-        if choices:
-            msg = choices[0].get("message", {})
-            text = (msg.get("content") or "").strip()
-            if not text:
-                reasoning = (msg.get("reasoning") or "").strip()
-                if reasoning:
-                    text = reasoning
-            num_match = re.search(r'\b(10|\d)\b', text)
-            if num_match:
-                return int(num_match.group()), None
-        return None, "No score found in response"
-    except Exception as e:
-        return None, f"Judge API call failed: {e}"
+    Delegates to local_benchmark_synthetic.judge_change_detection so re-judged
+    results are comparable with full runs, including the no-change (trivial)
+    prompt. Returns (score, error) like the other judges here.
+    """
+    import local_benchmark_synthetic as bench
+    bench.JUDGE_MODEL = judge_model or JUDGE_MODEL
+    bench.API_KEY = API_KEY
+    score = bench.judge_change_detection(question, grounded_answer, model_response, is_trivial, category)
+    return (score, None) if score is not None else (None, "Judge returned no score")
 
 
-def rejudge_specific_cases(input_json, target_cases, output_json, judge_model=None):
-    """Re-judge specific test cases with updated grounded answers."""
+def rejudge_specific_cases(input_json, target_cases, output_json, judge_model=None, test_cases_file="full_test.json"):
+    """Re-judge specific test cases with updated grounded answers.
+
+    Question, grounded answer and trivial flag are taken from the current test
+    file (so edits to it take effect), falling back to what the results stored.
+    """
     print(f"Loading results from {input_json}...")
     with open(input_json) as f:
         summaries = json.load(f)
+    with open(test_cases_file) as f:
+        test_data = json.load(f)
+    test_list = test_data.get("cases", test_data) if isinstance(test_data, dict) else test_data
+    test_cases = {c.get("id"): c for c in test_list}
+    print(f"Grounded answers from: {test_cases_file}")
 
     print(f"Target test cases: {target_cases}")
     print(f"Models to re-judge: {len(summaries)}")
@@ -226,12 +181,13 @@ def rejudge_specific_cases(input_json, target_cases, output_json, judge_model=No
             # Find the case in results
             for i, r in enumerate(results):
                 if r.get("id") == case_id:
-                    question = r.get("question", "")
-                    grounded = r.get("grounded_answer", "")
+                    case_def = test_cases.get(case_id, {})
+                    question = case_def.get("question", r.get("question", ""))
+                    grounded = case_def.get("grounded_answer", r.get("grounded_answer", ""))
                     model_response = r.get("model_response", "")
-                    category = r.get("category", "")
-                    is_trivial = r.get("trivial", False)
-                    expected_changes = r.get("expected_changes", [])
+                    category = case_def.get("category", r.get("category", ""))
+                    is_trivial = case_def.get("trivial", r.get("is_trivial", False))
+                    results[i]["grounded_answer"] = grounded  # report shows what was judged against
 
                     if not model_response or "ERROR" in model_response or model_response == "N/A":
                         print(f"  ⏭️  Skipping (no valid response to re-judge)")
@@ -252,9 +208,9 @@ def rejudge_specific_cases(input_json, target_cases, output_json, judge_model=No
                         )
                     else:
                         # Use change detection judge for Part 2 tasks
-                        print(f"  🤖 Re-judging with change detection judge...")
-                        new_score, error = judge_change_detection_flexible(
-                            question, expected_changes, model_response, is_trivial, category, judge_model=judge_model or JUDGE_MODEL
+                        print(f"  🤖 Re-judging with benchmark change-detection judge...")
+                        new_score, error = judge_change_detection_benchmark(
+                            question, grounded, model_response, is_trivial, category, judge_model=judge_model or JUDGE_MODEL
                         )
 
                     if error:
@@ -310,6 +266,8 @@ def main():
     parser.add_argument("--output", help="Output JSON file (default: auto-generated)")
     parser.add_argument("--judge-model", default="openai/gpt-5.4-mini",
                        help="Judge model to use via OpenRouter (default: openai/gpt-5.4-mini)")
+    parser.add_argument("--test-cases", default="full_test.json",
+                       help="Test file to take grounded answers from (default: full_test.json)")
     args = parser.parse_args()
 
     if not API_KEY:
@@ -329,7 +287,8 @@ def main():
         output_json = f"output/{base}_updated_{timestamp}.json"
 
     # Re-judge the specific cases
-    summaries = rejudge_specific_cases(args.input_json, args.cases, output_json, judge_model=args.judge_model)
+    summaries = rejudge_specific_cases(args.input_json, args.cases, output_json, judge_model=args.judge_model,
+                                       test_cases_file=args.test_cases)
 
     print(f"\nNext: Generate updated HTML report")
     print(f"Run: python3.11 generate_updated_html.py {output_json}")

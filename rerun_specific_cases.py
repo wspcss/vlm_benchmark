@@ -93,124 +93,31 @@ def run_local_inference_multi(model, processor, image_paths, question, max_token
         raise RuntimeError(f"Multi-image inference failed: {e}")
 
 
-def call_openrouter(model, messages, max_tokens):
-    """Call the OpenRouter chat completions API."""
-    payload = {
-        "model": model,
-        "messages": messages,
-        "max_tokens": max_tokens,
-        "temperature": 0.0,
-    }
+def judge_change_detection(question, grounded_answer, model_response, is_trivial, category):
+    """Score with the same change-detection judge the benchmark uses.
 
-    data = json.dumps(payload).encode("utf-8")
-
-    req = urllib.request.Request(
-        OPENROUTER_API_URL,
-        data=data,
-        headers={
-            "Authorization": f"Bearer {API_KEY}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
-
-    start = time.time()
-    try:
-        with urllib.request.urlopen(req) as resp:
-            body = resp.read().decode("utf-8")
-            response_data = json.loads(body)
-    except urllib.error.HTTPError as e:
-        error_body = e.read().decode("utf-8") if e.fp else ""
-        raise RuntimeError(f"API error {e.code}: {error_body}")
-    elapsed = time.time() - start
-
-    return response_data, elapsed
+    Delegates to local_benchmark_synthetic.judge_change_detection so re-runs are
+    scored exactly like full runs, including the no-change (trivial) prompt.
+    """
+    import local_benchmark_synthetic as bench
+    bench.JUDGE_MODEL = JUDGE_MODEL
+    bench.API_KEY = API_KEY
+    return bench.judge_change_detection(question, grounded_answer, model_response, is_trivial, category)
 
 
-def get_general_rubric():
-    """Return the general scoring rubric."""
-    return """
-SCORING RUBRIC (0-10 scale):
-10: Perfect — complete, accurate, no errors
-9: Excellent — minor formatting/stylistic issues only
-8: Very Good — correct core content, minor omissions
-7: Good — mostly correct, clear minor errors/omissions
-6: Fair — correct main points, significant omissions/errors
-5: Mixed — equal parts correct/incorrect
-4: Poor — some correct content but mostly wrong
-3: Very Poor — minimal correct content
-2: Bad — barely relevant
-1: Terrible — wrong but on-topic
-0: Completely wrong/off-topic/hallucinated
-"""
+def rerun_specific_cases(input_json, target_cases, output_json, test_cases_file="full_test.json"):
+    """Re-run inference for specific test cases and update results.
 
-
-def get_category_rubric(category):
-    """Return category-specific scoring guidance."""
-    category_rubrics = {
-        "UI Structural Change": """
-CATEGORY-SPECIFIC: UI Structural Change
-For questions about UI elements appearing/disappearing/changing, accept multiple correct terminologies:
-- "notification toast", "toast notification", "dialog box", "notification dialog",
-- "notification box", "updates available dialog/toast" should all be considered correct.
-
-9-10: Correctly identifies UI change, appropriately concise, uses any accepted terminology
-7-8: Correctly identifies UI change but overly verbose or minor terminology issues
-5-6: Partially correct or vague about the change
-3-4: Incorrect change identification
-0-2: Wrong or missed the change entirely
-""",
-    }
-    return category_rubrics.get(category, "")
-
-
-def judge_change_detection(question, expected_changes, model_response, is_trivial, category):
-    """Judge a change-detection response with flexible terminology acceptance."""
-    general_rubric = get_general_rubric()
-    category_rubric = get_category_rubric(category)
-
-    judge_prompt = (
-        f"You are an expert judge scoring a Vision-Language Model's response.\n\n"
-        f"{general_rubric}\n"
-        f"{category_rubric}\n"
-        f"QUESTION:\n\"{question}\"\n\n"
-        f"EXPECTED CHANGES:\n{chr(10).join(expected_changes)}\n\n"
-        f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
-        f"Rate how completely and accurately the model identified the expected changes.\n"
-        f"Accept multiple correct terminologies: notification/toast/dialog/box are all valid.\n"
-        f"10 = all expected changes covered, no false positives, appropriate terminology\n"
-        f"7-8 = most changes covered, minor misses or verbosity\n"
-        f"5-6 = some coverage, significant misses\n"
-        f"0 = no changes covered or hallucinates extra changes\n\n"
-        f"Reply with only a single number (0-10)."
-    )
-
-    messages = [{"role": "user", "content": judge_prompt}]
-
-    try:
-        response_data, _ = call_openrouter(JUDGE_MODEL, messages, max_tokens=512)
-        choices = response_data.get("choices", [])
-        if choices:
-            msg = choices[0].get("message", {})
-            text = (msg.get("content") or "").strip()
-            if not text:
-                reasoning = (msg.get("reasoning") or "").strip()
-                if reasoning:
-                    text = reasoning
-            num_match = re.search(r'\b(10|\d)\b', text)
-            if num_match:
-                return int(num_match.group())
-        return None
-    except Exception as e:
-        print(f"    ⚠️  Judge API call failed: {e}")
-        return None
-
-
-def rerun_specific_cases(input_json, target_cases, output_json):
-    """Re-run inference for specific test cases and update results."""
+    The grounded answer and trivial flag come from the current test file, so
+    edits to it take effect; the stored results are only a fallback.
+    """
     print(f"Loading results from {input_json}...")
     with open(input_json) as f:
         summaries = json.load(f)
+    with open(test_cases_file) as f:
+        test_data = json.load(f)
+    test_list = test_data.get("cases", test_data) if isinstance(test_data, dict) else test_data
+    test_cases = {c.get("id"): c for c in test_list}
 
     print(f"Target test cases: {target_cases}")
     print(f"Models to process: {len(summaries)}")
@@ -254,8 +161,9 @@ def rerun_specific_cases(input_json, target_cases, output_json):
             images = case_info.get("images", [])
             question = case_info["question"]
             category = case_info.get("category", "")
-            is_trivial = case_info.get("trivial", False)
-            expected_changes = case_info.get("expected_changes", [])
+            case_def = test_cases.get(case_id, {})
+            is_trivial = case_def.get("trivial", case_info.get("is_trivial", False))
+            grounded = case_def.get("grounded_answer", case_info.get("grounded_answer", ""))
 
             if not images or len(images) < 2:
                 print(f"  ❌ Need 2 images for change detection")
@@ -283,7 +191,7 @@ def rerun_specific_cases(input_json, target_cases, output_json):
             # Judge the response
             print(f"  🤖 Asking judge ({JUDGE_MODEL})...")
             accuracy_score = judge_change_detection(
-                question, expected_changes, response_text, is_trivial, category
+                question, grounded, response_text, is_trivial, category
             )
 
             if accuracy_score is not None:
@@ -299,6 +207,7 @@ def rerun_specific_cases(input_json, target_cases, output_json):
                     results[i] = {
                         **r,
                         "model_response": response_text,
+                        "grounded_answer": grounded,
                         "accuracy_score": accuracy_score,
                         "time_seconds": round(inference["time_seconds"], 2),
                         "input_tokens": inference["prompt_tokens"],
@@ -340,6 +249,8 @@ def main():
     parser.add_argument("--cases", nargs="+", default=["C4-01", "C4-02"],
                        help="Test case IDs to re-run (default: C4-01 C4-02)")
     parser.add_argument("--output", help="Output JSON file (default: auto-generated)")
+    parser.add_argument("--test-cases", default="full_test.json",
+                       help="Test file to take grounded answers from (default: full_test.json)")
     args = parser.parse_args()
 
     # Generate output filename
@@ -351,7 +262,8 @@ def main():
         output_json = f"output/{base}_updated_cases_{timestamp}.json"
 
     # Re-run the specific cases
-    summaries = rerun_specific_cases(args.input_json, args.cases, output_json)
+    summaries = rerun_specific_cases(args.input_json, args.cases, output_json,
+                                     test_cases_file=args.test_cases)
 
     print(f"\n{'=' * 70}")
     print("Next: Generate updated HTML report")

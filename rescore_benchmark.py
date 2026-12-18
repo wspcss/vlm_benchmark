@@ -177,7 +177,7 @@ def judge_response(question: str, grounded_answer: str, model_response: str,
         return None, f"Judge API call failed: {e}"
 
 
-def judge_change_detection(question: str, expected_changes: List[str], model_response: str,
+def judge_change_detection(question: str, grounded_answer: str, model_response: str,
                           is_trivial: bool, category: str, judge_model: str) -> tuple:
     """Judge a change-detection response with partial credit and rubrics."""
     general_rubric = get_general_rubric()
@@ -212,16 +212,15 @@ should be scored 7-8/10 instead of 10/10.
             f"Reply with only a single number."
         )
     else:
-        # Positive case: model should list the expected changes
-        changes_str = "\n".join(f"- {c}" for c in expected_changes)
+        # Positive case: model should describe the change(s) in the grounded answer
         judge_prompt = (
             f"You are an expert judge scoring a Vision-Language Model's change detection.\n\n"
             f"{general_rubric}\n"
             f"{change_rubric}\n"
             f"QUESTION:\n\"{question}\"\n\n"
-            f"EXPECTED CHANGES:\n{changes_str}\n\n"
+            f"EXPECTED ANSWER:\n\"{grounded_answer}\"\n\n"
             f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
-            f"Rate how completely and accurately the model identified the expected changes:\n"
+            f"Rate how completely and accurately the model identified the change(s) in the expected answer:\n"
             f"10 = all expected changes covered, no false positives\n"
             f"7-8 = most changes covered, minor misses or extra details\n"
             f"5-6 = some changes covered, significant misses\n"
@@ -252,11 +251,21 @@ should be scored 7-8/10 instead of 10/10.
         return None, f"Judge API call failed: {e}"
 
 
-def rescore_results(input_json: str, judge_model: str) -> List[Dict]:
-    """Re-score all results in the JSON file with the new judge."""
+def rescore_results(input_json: str, judge_model: str, test_cases_file: str = "full_test.json") -> List[Dict]:
+    """Re-score all results in the JSON file with the new judge.
+
+    Question, grounded answer and trivial flag come from the current test file
+    when it has the case, so edits to it take effect.
+    """
     print(f"Loading results from {input_json}...")
     with open(input_json) as f:
         summaries = json.load(f)
+    test_cases = {}
+    if os.path.exists(test_cases_file):
+        with open(test_cases_file) as f:
+            test_data = json.load(f)
+        test_list = test_data.get("cases", test_data) if isinstance(test_data, dict) else test_data
+        test_cases = {c.get("id"): c for c in test_list}
 
     total_cases = sum(s.get("scored_cases", 0) for s in summaries)
     current_case = 0
@@ -273,12 +282,13 @@ def rescore_results(input_json: str, judge_model: str) -> List[Dict]:
         for result in summary.get("results", []):
             case_id = result.get("id", "unknown")
             part = result.get("part", 1)
-            question = result.get("question", "")
-            grounded = result.get("grounded_answer", "")
+            case_def = test_cases.get(case_id, {})
+            question = case_def.get("question", result.get("question", ""))
+            grounded = case_def.get("grounded_answer", result.get("grounded_answer", ""))
             model_response = result.get("model_response", "")
-            category = result.get("category", "")
-            is_trivial = result.get("is_trivial", False)
-            expected_changes = result.get("expected_changes", [])
+            category = case_def.get("category", result.get("category", ""))
+            is_trivial = case_def.get("trivial", result.get("is_trivial", False))
+            result["grounded_answer"] = grounded  # report shows what was judged against
 
             current_case += 1
             print(f"\n  [{case_id}] Part {part} | {category} ({current_case}/{total_cases})")
@@ -291,7 +301,7 @@ def rescore_results(input_json: str, judge_model: str) -> List[Dict]:
                     print(f"  (Trivial/no-change case)")
 
                 new_score, error = judge_change_detection(
-                    question, expected_changes, model_response, is_trivial, category, judge_model
+                    question, grounded, model_response, is_trivial, category, judge_model
                 )
             else:
                 # Single-image case
@@ -341,6 +351,8 @@ def main():
     parser.add_argument("input_json", help="Input JSON file with existing benchmark results")
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL,
                        help=f"Judge model to use (default: {DEFAULT_JUDGE_MODEL})")
+    parser.add_argument("--test-cases", default="full_test.json",
+                        help="Test file to take grounded answers from (default: full_test.json)")
     parser.add_argument("--output-json", help="Output JSON file (default: auto-generated)")
     parser.add_argument("--output-html", help="Output HTML file (default: auto-generated)")
     args = parser.parse_args()
@@ -351,7 +363,7 @@ def main():
         sys.exit(1)
 
     # Re-score the results
-    summaries = rescore_results(args.input_json, args.judge_model)
+    summaries = rescore_results(args.input_json, args.judge_model, args.test_cases)
 
     # Generate output filenames
     timestamp = time.strftime("%Y%m%d_%H%M%S")
