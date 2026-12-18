@@ -156,6 +156,42 @@ def call_openrouter(model, messages, max_tokens):
     return response_data, elapsed
 
 
+# Opt-in stricter scoring: hard caps the judge applies before using the rubric.
+# Off by default; enable with --strict-rubric (or set STRICT_RUBRIC = True).
+STRICT_RUBRIC = False
+
+STRICT_RULES = """
+HARD CAPS (apply these BEFORE the rubric; the final score may not exceed any cap that applies):
+- Treat the EXPECTED ANSWER as a list of key facts (names, values, states, the change itself).
+- Missing ANY key fact from the expected answer: maximum 7.
+- Missing the MAIN fact (the core thing the question asks about): maximum 4.
+- ONE detail that is wrong or invented (a value, text, UI element or change not in the expected
+  answer and not visible on screen): maximum 5. TWO OR MORE such details: maximum 3.
+- The response contradicts itself (e.g. says something changed AND that nothing changed): 0-2.
+- Correct but generic, i.e. it could describe almost any similar screen without the specific
+  details asked for: maximum 6.
+- 10 only if EVERY key fact is present and NOTHING is wrong or invented.
+  9 = every key fact present, nothing wrong, with only harmless wording/format differences.
+- Do not give credit for effort, plausibility, or for facts the expected answer does not contain.
+"""
+
+STRICT_RULES_NO_CHANGE = """
+HARD CAPS (apply these BEFORE the rubric; the final score may not exceed any cap that applies):
+- The response contradicts itself (e.g. says something changed AND that nothing changed): 0-2.
+- Reports ANY change, difference, new element or new text as real (other than explicitly
+  dismissing a trivial caret blink or clock tick): 0-2.
+- Says there is no change but adds invented details about the screen: maximum 6.
+- 10 only for a clear, brief "no (meaningful) change" with nothing invented.
+"""
+
+
+def strict_block(no_change=False):
+    """Hard-cap rules inserted into judge prompts when STRICT_RUBRIC is on."""
+    if not STRICT_RUBRIC:
+        return ""
+    return (STRICT_RULES_NO_CHANGE if no_change else STRICT_RULES) + "\n"
+
+
 # Room for reasoning judges (e.g. DeepSeek) to think before answering.
 JUDGE_MAX_TOKENS = 4000
 JUDGE_ATTEMPTS = 3
@@ -404,6 +440,7 @@ def judge_response(question, grounded_answer, model_response, category=""):
         f"You are an expert judge scoring a Vision-Language Model's response.\n\n"
         f"{general_rubric}\n"
         f"{category_rubric}\n"
+        f"{strict_block()}"
         f"QUESTION:\n\"{question}\"\n\n"
         f"EXPECTED ANSWER:\n\"{grounded_answer}\"\n\n"
         f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
@@ -445,6 +482,7 @@ should be scored 7-8/10 instead of 10/10.
             f"You are an expert judge scoring a Vision-Language Model's change detection.\n\n"
             f"{general_rubric}\n"
             f"{change_rubric}\n"
+            f"{strict_block(no_change=True)}"
             f"QUESTION:\n\"{question}\"\n\n"
             f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
             f"The CORRECT ANSWER is that NOTHING meaningfully changed.\n"
@@ -461,6 +499,7 @@ should be scored 7-8/10 instead of 10/10.
             f"You are an expert judge scoring a Vision-Language Model's change detection.\n\n"
             f"{general_rubric}\n"
             f"{change_rubric}\n"
+            f"{strict_block()}"
             f"QUESTION:\n\"{question}\"\n\n"
             f"EXPECTED ANSWER:\n\"{grounded_answer}\"\n\n"
             f"MODEL RESPONSE:\n\"{model_response}\"\n\n"
@@ -693,7 +732,7 @@ def generate_html_report(summaries, output_path, skipped_models=None):
 
 
 def main():
-    global API_KEY, JUDGE_MODEL
+    global API_KEY, JUDGE_MODEL, STRICT_RUBRIC
 
     parser = argparse.ArgumentParser(description="Local VLM Benchmark (Synthetic Test Suite)")
     parser.add_argument("--model", type=str, default=None,
@@ -711,6 +750,8 @@ def main():
     parser.add_argument("--trust-remote-code", action="store_true",
                         help="Allow every model repo's own Python code to run. Prefer "
                              "\"trust_remote_code\": true on just the models that need it (e.g. Qwen4) in a models file")
+    parser.add_argument("--strict-rubric", action="store_true",
+                        help="Add hard score caps to the judge prompts (missing/invented facts, contradictions)")
     parser.add_argument("--judge-model", type=str, default=JUDGE_MODEL,
                         help=f"Model to use for judge scoring (default: {JUDGE_MODEL})")
     args = parser.parse_args()
@@ -719,6 +760,7 @@ def main():
     if args.api_key:
         API_KEY = args.api_key
     JUDGE_MODEL = args.judge_model
+    STRICT_RUBRIC = args.strict_rubric
 
     # Load test cases (dual-format loader: supports both test_case.json and full_test.json)
     with open(TEST_CASES_FILE) as f:
