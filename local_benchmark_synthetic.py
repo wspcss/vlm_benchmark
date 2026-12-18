@@ -49,7 +49,9 @@ LOCAL_MODELS_FILES = [
                     "local_gemini_models.json",
                     "local_glm_models.json",
                     "local_meta_models.json",
-                    "local_deepseek_models.json"
+                    "local_deepseek_models.json",
+                    "local_openbmb_models.json",
+                    "local_liquid_models.json"
                     ]
 
 # Use the full synthetic test suite
@@ -68,7 +70,8 @@ def provider_key_from_file(models_file):
 
 def provider_display(key):
     """Human-readable label for a provider key (e.g. 'qwen' -> 'Qwen')."""
-    return key.capitalize() if key else "Other"
+    special = {"openbmb": "OpenBMB", "glm": "GLM"}
+    return special.get(key, key.capitalize()) if key else "Other"
 
 
 def provider_for_model(model_name):
@@ -706,7 +709,8 @@ def main():
     parser.add_argument("--api-key", type=str, default=None,
                         help="OpenRouter API key for judge scoring (overrides env var)")
     parser.add_argument("--trust-remote-code", action="store_true",
-                        help="Allow the model repo's own Python code to run (needed by Qwen4's tokenizer)")
+                        help="Allow every model repo's own Python code to run. Prefer "
+                             "\"trust_remote_code\": true on just the models that need it (e.g. Qwen4) in a models file")
     parser.add_argument("--judge-model", type=str, default=JUDGE_MODEL,
                         help=f"Model to use for judge scoring (default: {JUDGE_MODEL})")
     args = parser.parse_args()
@@ -764,7 +768,7 @@ def main():
             if isinstance(entry, dict) and entry.get("skip"):
                 skipped_models.append((name, provider, entry.get("reason", "")))
             else:
-                models.append((name, provider))
+                models.append((name, provider, isinstance(entry, dict) and entry.get("trust_remote_code", False)))
         print(f"Loaded {len(models)} model(s) from {args.models_file}")
     elif args.all:
         models = []
@@ -777,14 +781,14 @@ def main():
                 if isinstance(entry, dict) and entry.get("skip"):
                     skipped_models.append((name, provider, entry.get("reason", "")))
                 else:
-                    models.append((name, provider))
+                    models.append((name, provider, isinstance(entry, dict) and entry.get("trust_remote_code", False)))
         print(f"Found {len(models)} model(s) across {len(LOCAL_MODELS_FILES)} file(s)")
         if skipped_models:
             print(f"Skipping {len(skipped_models)} model(s) flagged as resolution-unsupported:")
             for name, _provider, reason in skipped_models:
                 print(f"   - {name}: {reason}")
     elif args.model:
-        models = [(args.model, provider_for_model(args.model))]
+        models = [(args.model, provider_for_model(args.model), False)]
     else:
         print("ERROR: Specify --model <model_id>, --models-file <file.json>, or --all")
         sys.exit(1)
@@ -800,7 +804,7 @@ def main():
     summaries = []
     failed = []
 
-    for model_name, provider in models:
+    for model_name, provider, model_trusts_code in models:
         print(f"\n{'─' * 70}")
         print(f"  Loading model: {model_name} ({provider})")
         print(f"{'─' * 70}")
@@ -811,7 +815,8 @@ def main():
         mx.reset_peak_memory()
 
         try:
-            if args.trust_remote_code:
+            # Per-model "trust_remote_code": true in a models file, or --trust-remote-code for the whole run
+            if args.trust_remote_code or model_trusts_code:
                 model, processor = mlx_load(model_name, trust_remote_code=True)
             else:
                 model, processor = mlx_load(model_name)

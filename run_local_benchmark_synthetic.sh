@@ -13,4 +13,7 @@ if [ -f .env ]; then
 fi
 
 # Launch the synthetic benchmark with all arguments passed through
-python3.11 local_benchmark_synthetic.py "$@"
+# Default to the mlx_vlm 0.8.5 environment (needed for Qwen4); override with
+#   PYTHON=python3.11 ./<this script> ...
+PYTHON="${PYTHON:-$HOME/.venvs/mlxvlm085/bin/python}"
+"$PYTHON" local_benchmark_synthetic.py "$@"
