@@ -33,6 +33,7 @@ from html_generator import generate_benchmark_html
 
 # Local inference imports
 from PIL import Image
+import mlx.core as mx
 from mlx_vlm import load as mlx_load
 from mlx_vlm.generate import generate as mlx_generate
 from mlx_vlm.prompt_utils import apply_chat_template
@@ -803,6 +804,11 @@ def main():
         print(f"  Loading model: {model_name} ({provider})")
         print(f"{'─' * 70}")
 
+        # Peak memory is a process-wide high-water mark that mlx_vlm reports per
+        # generation; reset it so each model reports its own peak, not the
+        # largest model loaded earlier in this run.
+        mx.reset_peak_memory()
+
         try:
             if args.trust_remote_code:
                 model, processor = mlx_load(model_name, trust_remote_code=True)
@@ -825,6 +831,7 @@ def main():
             del model
             del processor
             gc.collect()
+            mx.clear_cache()  # release freed GPU buffers before the next model
 
     if failed:
         print(f"\n⚠️  {len(failed)} model(s) failed:")
