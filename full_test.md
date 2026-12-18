@@ -79,6 +79,11 @@ These are the canonical before/after deltas, fixed by the user:
   gold answer = "no meaningful change".
 - **C5 pairs** mix one trivial + one meaningful delta → gold answer = report the
   meaningful one, omit the trivial one.
+- **Instructions in the question (2026-12-18):** C5 has always told the model what
+  to ignore. C2 and C6 now carry Streamy's own rule — *"Ignore insignificant changes
+  like cursor movement, added whitespace, added hyphens, or clock ticks."* — so the
+  benchmark tests the model with the instruction it gets in production. No test now
+  checks whether a model ignores a clock tick *unprompted*. See Revisions below.
 
 ### Synthetic scene library (Pillow @ 1920×1080)
 
@@ -185,6 +190,11 @@ distribution gap (not in v1).
 
 ## Scoring approach
 
+> **Current practice (2026-12-18):** reports are judged by
+> `deepseek/deepseek-v4.1-flash-1214@DeepInfra` (pinned provider) with
+> `--strict-rubric`, median of 3 runs. The code default is still
+> `openai/gpt-5.4-mini` with the standard rubric — pass both flags. See Revisions.
+>
 > **Judge:** DeepSeek (`deepseek/deepseek-v4-flash`) **for now**, but kept
 > **interchangeable** — selected via the existing `--judge-model` flag, so
 > upgrading to a more capable model later is a one-line change with **no
@@ -246,6 +256,50 @@ distribution gap (not in v1).
 - ✅ Delta spec: ignore **caret blink + seconds ticking**; detect **notification toast + new command-line text + dashboard updates**.
 - ✅ Schema Part 2: `images: [before, after]` + `expected_changes` (multi-image verified working on the server).
 
+## Revisions — 2026-12-18 (judge, rubric, expected answers)
+
+### Judge choice
+Saved answers of 24 models were re-scored by 7 judges × 3 runs
+(`multi_judge_rescore.py`). All judges ranked the models almost identically
+(Spearman 0.96–0.99), but repeatability differed: GPT-5.4-mini gave the same score
+on all 3 runs only 67% of the time; DeepSeek v4.1 flash 74%, GPT-6 Luna 79%,
+Claude Haiku 5.5 75% (strictest, ~0.6 lower). Free Gemma looked cached and
+occasionally flipped 10↔1. **Decision:** DeepSeek v4.1 flash, pinned to DeepInfra,
+median of 3 runs — steady, cheap (~$0.05 per 1,000 calls) and closest to consensus.
+
+### Strict rubric (`--strict-rubric`)
+The standard rubric squeezed the top models into a ~0.6-point band. The strict
+rubric adds hard caps: missing a key fact → max 7; missing the main fact → max 4;
+one wrong/invented detail → max 5 (two → max 3); self-contradiction → 0–2; generic
+answer → max 6; no-change tests: reporting any change → 0–2. Result: the #1–#10
+gap widened from 0.61 to 0.94 with the ranking kept (Spearman 0.97); change-test
+scores barely moved, single-image tests dropped ~1 point.
+
+**Known weakness:** the judge never sees the screenshot, so a true detail missing
+from the expected answer counts as invented. Fix used: list such details in the
+expected answer as *"Also on screen (correct to mention, not required): …"*.
+
+### Expected answers revised
+| Test | Now (required facts; the rest is "correct to mention, not required") |
+|---|---|
+| S1-01 | username Administrator, password field filled and masked, a sign in button (title 'Welcome' optional) |
+| S4-01 | notification 'New updates available' at the bottom of the Settings window, with a dismiss button |
+| S5-01 | wget download of file.zip completed 100% (URL, filename, size, time, speed, timestamp optional) |
+
+A first S5-01 rewrite that made all seven details required capped every concise
+answer; making them optional fixed it (best answers 10, wrong state 3, contradictions 2).
+
+### Insignificant-change rule added to C2 and C6
+- **C2-03 was a bug:** the July 3 prompt rewrite changed "If there are no
+  *meaningful* numeric/value changes" to "If no changes", so a clock tick became a
+  correct literal answer to "What numeric or value changes occurred?" but scored 0.
+- **C6** never had the rule by design (it relied on "meaningfully"). Streamy's
+  prompt does include such a rule, so C6 now matches production.
+- Effect (28 models, strict rubric): C2-03 average 4.3 → 6.8, C6-02 6.5 → 9.1;
+  every Qwen3.5/3.6 model ≥4B now ignores the clock. Side effect: some small models
+  (gemma-3-4b, Qwen3.5-2B, MiniCPM) produced new false alarms on C6-01 with the
+  longer question.
+
 ---
 
 ## Changelog
@@ -265,3 +319,9 @@ distribution gap (not in v1).
   All open questions **resolved**. Ready to build.
 - 2026-06-29 — Restructured execution into **6 incremental milestones (M1–M6)**,
   each ending with a review pause, per user request.
+- 2026-12-17 — Removed `expected_changes`; `grounded_answer` is the single expected
+  answer. Rewrote C3-02, C4-01, C4-02 grounded answers.
+- 2026-12-18 — Judge decision: DeepSeek v4.1 flash @DeepInfra, strict rubric, median
+  of 3 (7-judge comparison). Revised S1-01, S4-01, S5-01 expected answers (optional
+  details convention). Added Streamy's insignificant-change rule to C2 and C6
+  questions (fixes C2-03). See "Revisions — 2026-12-18".
