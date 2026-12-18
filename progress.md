@@ -1,7 +1,44 @@
+# Status — synthetic benchmark (2026-12-18)
+
+**Current leaderboard:** `output/local_synth_results_ALL28_mlxvlm085_deepseek_strict_v2_20261218.html`
+(output/ is gitignored). 28 models, mlx_vlm 0.8.5, DeepSeek v4.1 flash @DeepInfra, strict rubric,
+median of 3 judge runs; C2/C6 questions include the insignificant-change rule.
+
+| # | Model | Score | tok/s | Peak mem |
+|---|---|---|---|---|
+| 1 | Qwen3.6-35B-A3B-4bit | 9.35 | 115 | 22.5 GB |
+| 2 | Qwen3.5-35B-A3B-4bit | 9.29 | 123 | 22.5 GB |
+| 3 | Qwen2.5-VL-7B-Instruct-4bit | 8.90 | 136 | 6.8 GB |
+| 4 | Qwen2.5-VL-32B-Instruct-4bit | 8.90 | 34 | 21.8 GB |
+| 5 | Qwen3.6-27B-4bit | 8.81 | 43 | 19.4 GB |
+
+For Streamy: the 35B-A3B MoE models lead; Qwen2.5-VL-7B is the pick if memory matters.
+
+**Findings that affect how results are read**
+- mlx_vlm version matters: 0.8.1 → 0.8.5 changed answers for 9 of 24 models (Qwen3.5/3.6, GLM-4.5V/4.6V,
+  gemma-3). Don't mix versions in one leaderboard; 0.8.5 is the default env now.
+- Judge noise: single judgments vary ±1–3 points per test; always use the median of 3 for comparisons.
+- Broken/limited models: deepseek-vl2 (garbage output, multi-image errors) on both versions;
+  Llama-3.2-11B-Vision has no multi-image support (12/31 tests); GLM-4.6V-Flash answers "no change" on
+  most real-change tests; small models (≤2B, gemma-3-4b, MiniCPM-V-4.6, LFM2-VL-1.6B) score ≤6.
+- Qwen2.5-VL-7B led the earlier strict report only because it ignored the clock tick on C2-03/C6-02
+  without being told; with Streamy's rule in the question the 35B-A3B models ignore it too.
+
+**Open items**
+- Bug #7 below (rejudge routes all S* cases to the OCR judge) and generator bugs #1/#4 are still open.
+- Code defaults are still `openai/gpt-5.4-mini` + standard rubric; reports pass
+  `--judge-model deepseek/deepseek-v4.1-flash-1214@DeepInfra --strict-rubric`.
+- Only C2/C6 carry the insignificant-change rule; adding it to all change tests (to match Streamy's
+  prompt everywhere) was considered and deferred.
+- Strict rubric caps any wrong side detail (e.g. a guessed icon) as hard as a wrong value; consider
+  limiting the cap to details the question asks about.
+
+---
+
 # TODO — Synthetic benchmark suite: known bugs (parked 2026-07-07, fix later)
 
 Bugs found while reviewing the synthetic suite (`local_benchmark_synthetic.py`,
-`rejudge_cases.py`, `full_test.json`, `generators/`). None fixed yet — parked here.
+`rejudge_cases.py`, `full_test.json`, `generators/`). #2 fixed 2026-12-17; the rest are still open.
 
 1. **Theme color leaks into rendered terminal text** — `generators/terminal_scene.py:33`
    draws `f"{THEME_TERMINAL['prompt']}{prompt_line}"`, so the hex string `#4ec9b0`

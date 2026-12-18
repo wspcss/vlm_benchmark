@@ -55,6 +55,39 @@ python3.11 local_benchmark.py --model <id> --max-tokens 1024
 
 **Important:** `LOCAL_MODELS_FILE` in `local_benchmark.py:28` is hardcoded to `local_kimi_models.json`. To use `--all` with a different model family, edit that constant before running.
 
+### Python environment (mlx_vlm 0.8.5 is the default)
+
+Local runs use the venv `~/.venvs/mlxvlm085` (mlx_vlm 0.8.5, needed for Qwen4). The launch scripts
+`run_local_benchmark.sh` / `run_local_benchmark_synthetic.sh` use it by default; override with
+`PYTHON=python3.11 ./run_local_benchmark_synthetic.sh ...` (main env, mlx_vlm 0.8.1). Do not mix
+results from the two versions in one leaderboard: 7 of 24 models answer differently between them.
+
+### Synthetic suite (`local_benchmark_synthetic.py`)
+
+```bash
+# All 28 models in LOCAL_MODELS_FILES, as the current reports are scored
+./run_local_benchmark_synthetic.sh --all \
+    --judge-model deepseek/deepseek-v4.1-flash-1214@DeepInfra --strict-rubric
+# One model, selected tests
+./run_local_benchmark_synthetic.sh --model mlx-community/LFM2-VL-1.6B-4bit --test-cases S1-01,C1-01
+# Re-score saved answers (no model runs): 3 runs per test, median; cached and resumable
+python3.11 multi_judge_rescore.py output/<results>.json \
+    --judge deepseek/deepseek-v4.1-flash-1214@DeepInfra --reps 3 --strict-rubric [--cases S1-01,C2-03]
+```
+
+- **Decided judge setup (2026-12-18):** DeepSeek v4.1 flash pinned to DeepInfra, `--strict-rubric`,
+  median of 3 runs. The code defaults are unchanged (`openai/gpt-5.4-mini`, standard rubric), so
+  pass the flags. Reasons and the 7-judge comparison: `full_test.md` → "Revisions — 2026-12-18".
+- `--strict-rubric` adds hard score caps (missing/invented facts, contradictions, generic answers).
+  The judge never sees the screenshot: list true-but-optional details in `grounded_answer` as
+  "Also on screen (correct to mention, not required): …" or they are penalised as invented.
+- Model list entries may set `"trust_remote_code": true` (only Qwen4 needs it) or `"skip": true`.
+- `--judge-model MODEL@Provider` pins the judge to one OpenRouter provider. The judge gets 4000
+  output tokens and an empty or unparseable reply is retried (never scored from reasoning text).
+- `multi_judge_rescore.py` / `multi_judge_report.py` re-score saved answers with several judges × N
+  runs (cached in `output/multi_judge_cache.jsonl`, keyed by judge + run + exact prompt) and compare them.
+- Peak memory is reset per model, so `--all` runs report each model's own peak.
+
 ## Architecture
 
 ### Data flow
