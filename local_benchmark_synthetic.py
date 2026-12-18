@@ -113,13 +113,20 @@ def encode_image_to_base64(image_path):
 
 
 def call_openrouter(model, messages, max_tokens):
-    """Call the OpenRouter chat completions API (used for judge scoring)."""
+    """Call the OpenRouter chat completions API (used for judge scoring).
+
+    `model` may end in "@Provider" (e.g. "deepseek/deepseek-v4.1-flash-1214@DeepInfra")
+    to pin the request to one OpenRouter provider with no fallbacks.
+    """
+    model, _, provider = model.partition("@")
     payload = {
         "model": model,
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": 0.0,
     }
+    if provider:
+        payload["provider"] = {"order": [provider], "allow_fallbacks": False}
 
     data = json.dumps(payload).encode("utf-8")
 
@@ -144,6 +151,36 @@ def call_openrouter(model, messages, max_tokens):
     elapsed = time.time() - start
 
     return response_data, elapsed
+
+
+# Room for reasoning judges (e.g. DeepSeek) to think before answering.
+JUDGE_MAX_TOKENS = 4000
+JUDGE_ATTEMPTS = 3
+
+
+def ask_judge(judge_prompt):
+    """Send a judge prompt and return the 0-10 score from the reply, or None.
+
+    The score is read from the reply content only. An empty or unparseable reply
+    (e.g. a reasoning model that ran out of tokens) is retried rather than
+    scored from its reasoning text.
+    """
+    messages = [{"role": "user", "content": judge_prompt}]
+    for attempt in range(1, JUDGE_ATTEMPTS + 1):
+        try:
+            response_data, _ = call_openrouter(JUDGE_MODEL, messages, max_tokens=JUDGE_MAX_TOKENS)
+        except Exception as e:
+            print(f"    ⚠️  Judge API call failed (attempt {attempt}): {e}")
+            time.sleep(3 * attempt)
+            continue
+        choices = response_data.get("choices") or [{}]
+        text = (choices[0].get("message", {}).get("content") or "").strip()
+        num_match = re.search(r'\b(10|\d)\b', text)
+        if num_match:
+            return int(num_match.group())
+        print(f"    ⚠️  Judge gave no score (attempt {attempt}, "
+              f"finish={choices[0].get('finish_reason')}): {text[:80]!r}")
+    return None
 
 
 def strip_box_markers(text):
@@ -372,25 +409,7 @@ def judge_response(question, grounded_answer, model_response, category=""):
         f"Reply with only a single number (0-10)."
     )
 
-    messages = [{"role": "user", "content": judge_prompt}]
-
-    try:
-        response_data, _ = call_openrouter(JUDGE_MODEL, messages, max_tokens=512)
-        choices = response_data.get("choices", [])
-        if choices:
-            msg = choices[0].get("message", {})
-            text = (msg.get("content") or "").strip()
-            if not text:
-                reasoning = (msg.get("reasoning") or "").strip()
-                if reasoning:
-                    text = reasoning
-            num_match = re.search(r'\b(10|\d)\b', text)
-            if num_match:
-                return int(num_match.group())
-        return None
-    except Exception as e:
-        print(f"    ⚠️  Judge API call failed: {e}")
-        return None
+    return ask_judge(judge_prompt)
 
 
 def judge_change_detection(question, grounded_answer, model_response, is_trivial, category=""):
@@ -450,25 +469,7 @@ should be scored 7-8/10 instead of 10/10.
             f"Reply with only a single number."
         )
 
-    messages = [{"role": "user", "content": judge_prompt}]
-
-    try:
-        response_data, _ = call_openrouter(JUDGE_MODEL, messages, max_tokens=512)
-        choices = response_data.get("choices", [])
-        if choices:
-            msg = choices[0].get("message", {})
-            text = (msg.get("content") or "").strip()
-            if not text:
-                reasoning = (msg.get("reasoning") or "").strip()
-                if reasoning:
-                    text = reasoning
-            num_match = re.search(r'\b(10|\d)\b', text)
-            if num_match:
-                return int(num_match.group())
-        return None
-    except Exception as e:
-        print(f"    ⚠️  Judge API call failed: {e}")
-        return None
+    return ask_judge(judge_prompt)
 
 
 # ---------------------------------------------------------------------------
